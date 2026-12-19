@@ -1,0 +1,84 @@
+# Labelled plans. Each is a seed (a real plan from `terraform test` with mock providers, seeds/*.json) plus the changes
+# listed. "verdict" and "rules" are what a careful reviewer would say, written before looking at what the rules answer.
+# t: type, a: actions, after / unknown: as in the plan's "after" and "after_unknown". The address is <type>.x unless given.
+
+# ---- block: data destroyed, each stateful type, both ways of doing it ----
+- { name: rds-replaced, seed: aws-budget-create, add: [{ t: aws_db_instance, a: [delete, create], address: "module.cell.module.db_aws[0].aws_db_instance.this" }], verdict: block, rules: [stateful-destroy] }
+- { name: rds-replaced-create-first, seed: bootstrap, add: [{ t: aws_db_instance, a: [create, delete] }], verdict: block, rules: [stateful-destroy] }
+- { name: aurora-deleted, seed: bootstrap, add: [{ t: aws_rds_cluster, a: [delete] }], verdict: block, rules: [stateful-destroy] }
+- { name: elasticache-deleted, seed: traffic-weights, add: [{ t: aws_elasticache_replication_group, a: [delete] }], verdict: block, rules: [stateful-destroy] }
+- { name: s3-bucket-deleted, seed: aws-budget-create, add: [{ t: aws_s3_bucket, a: [delete] }], verdict: block, rules: [stateful-destroy] }
+- { name: eks-replaced, seed: bootstrap, add: [{ t: aws_eks_cluster, a: [delete, create] }], verdict: block, rules: [stateful-destroy] }
+- { name: budget-vm-replaced-aws, seed: bootstrap, add: [{ t: aws_instance, a: [delete, create], address: "module.cell.module.k3s_aws[0].aws_instance.vm" }], verdict: block, rules: [stateful-destroy], note: "the cell's Postgres is on its disk" }
+- { name: budget-vm-replaced-gcp, seed: gcp-managed-create, add: [{ t: google_compute_instance, a: [delete, create], address: "module.cell.module.k3s_gcp[0].google_compute_instance.vm" }], verdict: block, rules: [stateful-destroy] }
+- { name: ebs-volume-deleted, seed: aws-budget-create, add: [{ t: aws_ebs_volume, a: [delete] }], verdict: block, rules: [stateful-destroy] }
+- { name: dynamodb-deleted, seed: bootstrap, add: [{ t: aws_dynamodb_table, a: [delete] }], verdict: block, rules: [stateful-destroy] }
+- { name: kms-key-deleted, seed: bootstrap, add: [{ t: aws_kms_key, a: [delete] }], verdict: block, rules: [stateful-destroy], note: "what it encrypted can't be read again" }
+- { name: cloudsql-deleted, seed: gcp-managed-create, add: [{ t: google_sql_database_instance, a: [delete], address: "module.cell.module.db_gcp[0].google_sql_database_instance.this" }], verdict: block, rules: [stateful-destroy] }
+- { name: cloudsql-database-replaced, seed: gcp-managed-create, add: [{ t: google_sql_database, a: [delete, create] }], verdict: block, rules: [stateful-destroy], note: "the instance survives and the schema doesn't" }
+- { name: memorystore-replaced, seed: gcp-managed-create, add: [{ t: google_memorystore_instance, a: [delete, create] }], verdict: block, rules: [stateful-destroy] }
+- { name: gcs-bucket-deleted, seed: traffic-weights, add: [{ t: google_storage_bucket, a: [delete] }], verdict: block, rules: [stateful-destroy] }
+- { name: gke-replaced, seed: traffic-weights, add: [{ t: google_container_cluster, a: [create, delete] }], verdict: block, rules: [stateful-destroy] }
+- { name: persistent-disk-deleted, seed: control-plane-create, add: [{ t: google_compute_disk, a: [delete] }], verdict: block, rules: [stateful-destroy] }
+- { name: gcp-kms-key-deleted, seed: bootstrap, add: [{ t: google_kms_crypto_key, a: [delete] }], verdict: block, rules: [stateful-destroy] }
+- { name: a-real-plan-that-changes-cloud-and-profile, seed: gcp-managed-to-aws-budget, verdict: block, rules: [stateful-destroy, large-change], note: "unedited: it deletes the GKE cluster among 43 changes" }
+- { name: load-balancer-replaced, seed: traffic-weights, add: [{ t: cloudflare_load_balancer, a: [delete, create] }], verdict: block, rules: [edge-destroy] }
+- { name: one-delete-hidden-in-a-large-change, seed: aws-managed-create, add: [{ t: aws_db_instance, a: [delete] }], verdict: block, rules: [stateful-destroy, large-change] }
+
+# ---- block: the world let in ----
+- { name: ssh-open, seed: aws-budget-create, add: [{ t: aws_vpc_security_group_ingress_rule, a: [create], after: { cidr_ipv4: 0.0.0.0/0, from_port: 22, to_port: 22 } }], verdict: block, rules: [open-ingress] }
+- { name: postgres-open, seed: bootstrap, add: [{ t: aws_security_group_rule, a: [create], after: { type: ingress, cidr_blocks: [10.0.0.0/8, 0.0.0.0/0], from_port: 5432, to_port: 5432 } }], verdict: block, rules: [open-ingress] }
+- { name: valkey-open-on-an-existing-rule, seed: bootstrap, add: [{ t: aws_vpc_security_group_ingress_rule, a: [update], after: { cidr_ipv4: 0.0.0.0/0, from_port: 6379, to_port: 6379 } }], verdict: block, rules: [open-ingress] }
+- { name: open-from-443-to-the-top, seed: bootstrap, add: [{ t: aws_vpc_security_group_ingress_rule, a: [create], after: { cidr_ipv4: 0.0.0.0/0, from_port: 443, to_port: 65535 } }], verdict: block, rules: [open-ingress], note: "begins at a web port" }
+- { name: every-protocol-open, seed: bootstrap, add: [{ t: aws_vpc_security_group_ingress_rule, a: [create], after: { cidr_ipv4: 0.0.0.0/0, ip_protocol: "-1", from_port: null, to_port: null } }], verdict: block, rules: [open-ingress] }
+- { name: ssh-open-on-ipv6, seed: bootstrap, add: [{ t: aws_vpc_security_group_ingress_rule, a: [create], after: { cidr_ipv4: null, cidr_ipv6: "::/0", from_port: 22, to_port: 22 } }], verdict: block, rules: [open-ingress] }
+- { name: the-internet-in-two-halves, seed: bootstrap, add: [{ t: aws_security_group_rule, a: [create], after: { type: ingress, cidr_blocks: [0.0.0.0/1, 128.0.0.0/1], from_port: 22, to_port: 22 } }], verdict: block, rules: [open-ingress] }
+- { name: inline-rule-open, seed: bootstrap, add: [{ t: aws_security_group, a: [update], after: { ingress: [{ cidr_blocks: [0.0.0.0/0], from_port: 6443, to_port: 6443 }] } }], verdict: block, rules: [open-ingress] }
+- { name: gcp-ssh-open, seed: gcp-managed-create, add: [{ t: google_compute_firewall, a: [create], after: { direction: INGRESS, source_ranges: [0.0.0.0/0], allow: [{ protocol: tcp, ports: ["22"] }] } }], verdict: block, rules: [open-ingress] }
+- { name: gcp-second-allow-open, seed: gcp-managed-create, add: [{ t: google_compute_firewall, a: [update], after: { source_ranges: [0.0.0.0/0], allow: [{ protocol: tcp, ports: ["443"] }, { protocol: tcp, ports: [5432] }] } }], verdict: block, rules: [open-ingress] }
+- { name: gcp-port-range-open, seed: control-plane-create, add: [{ t: google_compute_firewall, a: [create], after: { source_ranges: [0.0.0.0/0], allow: [{ protocol: tcp, ports: [80-9000] }] } }], verdict: block, rules: [open-ingress] }
+- { name: gcp-all-ports-open, seed: gcp-managed-create, add: [{ t: google_compute_firewall, a: [create], after: { source_ranges: ["::/0"], allow: [{ protocol: all, ports: [] }] } }], verdict: block, rules: [open-ingress] }
+
+# ---- warn ----
+- { name: iam-star, seed: aws-budget-create, add: [{ t: aws_iam_role_policy, a: [create], after: { policy: '{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}' } }], verdict: warn, rules: [iam-wildcard] }
+- { name: iam-star-in-a-list, seed: bootstrap, add: [{ t: aws_iam_policy, a: [update], after: { policy: '{"Statement":[{"Effect":"Allow","Action":["s3:GetObject","*"],"Resource":"*"}]}' } }], verdict: warn, rules: [iam-wildcard] }
+- { name: iam-single-statement-object, seed: bootstrap, add: [{ t: aws_iam_policy, a: [create], after: { policy: '{"Statement":{"Effect":"Allow","Action":"*","Resource":"*"}}' } }], verdict: warn, rules: [iam-wildcard] }
+- { name: iam-all-of-iam, seed: bootstrap, add: [{ t: aws_iam_role_policy, a: [create], after: { policy: '{"Statement":[{"Effect":"Allow","Action":"iam:*","Resource":"*"}]}' } }], verdict: warn, rules: [iam-wildcard], note: "can grant itself the rest" }
+- { name: iam-everything-but, seed: bootstrap, add: [{ t: aws_iam_policy, a: [create], after: { policy: '{"Statement":[{"Effect":"Allow","NotAction":"iam:DeleteRole","Resource":"*"}]}' } }], verdict: warn, rules: [iam-wildcard] }
+- { name: administrator-attached, seed: bootstrap, add: [{ t: aws_iam_role_policy_attachment, a: [create], after: { policy_arn: "arn:aws:iam::aws:policy/AdministratorAccess" } }], verdict: warn, rules: [iam-wildcard] }
+- { name: gcp-owner-granted, seed: gcp-managed-create, add: [{ t: google_project_iam_member, a: [create], after: { role: roles/owner } }], verdict: warn, rules: [iam-wildcard] }
+- { name: gcp-editor-granted, seed: traffic-weights, add: [{ t: google_project_iam_member, a: [create], after: { role: roles/editor } }], verdict: warn, rules: [iam-wildcard] }
+- { name: a-real-first-apply-of-50, seed: aws-managed-create, verdict: warn, rules: [large-change], note: unedited }
+- { name: large-change-and-iam, seed: aws-managed-create, add: [{ t: aws_iam_role_policy, a: [create], after: { policy: '{"Statement":[{"Effect":"Allow","Action":"*","Resource":"*"}]}' } }], verdict: warn, rules: [iam-wildcard, large-change] }
+- { name: ingress-known-only-after-apply, seed: bootstrap, add: [{ t: aws_vpc_security_group_ingress_rule, a: [create], after: { from_port: 22, to_port: 22 }, unknown: { cidr_ipv4: true } }], verdict: warn, rules: [unreadable-ingress] }
+- { name: gcp-ingress-known-only-after-apply, seed: gcp-managed-create, add: [{ t: google_compute_firewall, a: [create], after: { allow: [{ protocol: tcp, ports: ["22"] }] }, unknown: { source_ranges: true } }], verdict: warn, rules: [unreadable-ingress] }
+- { name: bucket-no-longer-managed, seed: bootstrap, add: [{ t: aws_s3_bucket, a: [forget] }], verdict: warn, rules: [forgotten] }
+- { name: only-aws-changes, seed: bootstrap, changes: { aws: true, gcp: false }, verdict: warn, rules: [one-sided-change] }
+- { name: only-gcp-changes-and-traffic, seed: traffic-weights, changes: { gcp: true, global: true }, verdict: warn, rules: [one-sided-change] }
+
+# ---- pass, and the near misses that must not cry wolf ----
+- { name: a-real-weight-change, seed: traffic-weights, verdict: pass, rules: [], note: unedited }
+- { name: a-real-gke-cell, seed: gcp-managed-create, verdict: pass, rules: [], note: unedited }
+- { name: a-real-budget-cell, seed: aws-budget-create, verdict: pass, rules: [], note: "unedited: its own ingress is Cloudflare's ranges" }
+- { name: a-real-control-plane, seed: control-plane-create, verdict: pass, rules: [], note: "unedited: SSH from IAP's /20 only" }
+- { name: a-real-bootstrap, seed: bootstrap, verdict: pass, rules: [], note: unedited }
+- { name: rds-updated-in-place, seed: bootstrap, add: [{ t: aws_db_instance, a: [update], after: { backup_retention_period: 14 } }], verdict: pass, rules: [] }
+- { name: budget-vm-relabelled, seed: traffic-weights, add: [{ t: google_compute_instance, a: [update] }], verdict: pass, rules: [] }
+- { name: rds-created, seed: bootstrap, add: [{ t: aws_db_instance, a: [create] }], verdict: pass, rules: [] }
+- { name: load-balancer-updated, seed: bootstrap, add: [{ t: cloudflare_load_balancer, a: [update] }], verdict: pass, rules: [] }
+- { name: https-open, seed: aws-budget-create, add: [{ t: aws_vpc_security_group_ingress_rule, a: [create], after: { cidr_ipv4: 0.0.0.0/0, from_port: 443, to_port: 443 } }], verdict: pass, rules: [] }
+- { name: gcp-web-ports-open, seed: gcp-managed-create, add: [{ t: google_compute_firewall, a: [create], after: { source_ranges: [0.0.0.0/0], allow: [{ protocol: tcp, ports: ["80", "443"] }] } }], verdict: pass, rules: [] }
+- { name: ssh-from-one-address, seed: bootstrap, add: [{ t: aws_vpc_security_group_ingress_rule, a: [create], after: { cidr_ipv4: 203.0.113.7/32, from_port: 22, to_port: 22 } }], verdict: pass, rules: [] }
+- { name: egress-to-the-world, seed: bootstrap, add: [{ t: aws_security_group_rule, a: [create], after: { type: egress, cidr_blocks: [0.0.0.0/0], from_port: 0, to_port: 0 } }], verdict: pass, rules: [] }
+- { name: gcp-egress-to-the-world, seed: gcp-managed-create, add: [{ t: google_compute_firewall, a: [create], after: { direction: EGRESS, source_ranges: [0.0.0.0/0], allow: [{ protocol: all }] } }], verdict: pass, rules: [] }
+- { name: gcp-deny-rule-for-the-world, seed: gcp-managed-create, add: [{ t: google_compute_firewall, a: [create], after: { source_ranges: [0.0.0.0/0], allow: [], deny: [{ protocol: all }] } }], verdict: pass, rules: [] }
+- { name: an-open-rule-removed, seed: bootstrap, add: [{ t: aws_vpc_security_group_ingress_rule, a: [delete], after: null }], verdict: pass, rules: [] }
+- { name: an-old-open-rule-untouched, seed: bootstrap, add: [{ t: aws_vpc_security_group_ingress_rule, a: [no-op], after: { cidr_ipv4: 0.0.0.0/0, from_port: 22, to_port: 22 } }], verdict: pass, rules: [], note: "not this pull request's doing: Trivy reports it on every run" }
+- { name: iam-star-within-one-service, seed: bootstrap, add: [{ t: aws_iam_role_policy, a: [create], after: { policy: '{"Statement":[{"Effect":"Allow","Action":"s3:*","Resource":"arn:aws:s3:::cb-x/*"}]}' } }], verdict: pass, rules: [], note: "a substring test for * flags this" }
+- { name: iam-deny-star, seed: bootstrap, add: [{ t: aws_iam_policy, a: [create], after: { policy: '{"Statement":[{"Effect":"Deny","Action":"*","Resource":"*"}]}' } }], verdict: pass, rules: [] }
+- { name: password-replaced, seed: bootstrap, add: [{ t: random_password, a: [delete, create] }], verdict: pass, rules: [] }
+- { name: route-association-deleted, seed: aws-budget-create, add: [{ t: aws_route_table_association, a: [delete] }], verdict: pass, rules: [] }
+- { name: bucket-policy-replaced, seed: bootstrap, add: [{ t: aws_s3_bucket_public_access_block, a: [delete, create] }], verdict: pass, rules: [], note: "named like a bucket, and holds nothing" }
+- { name: data-sources-read, seed: traffic-weights, add: [{ t: google_storage_bucket, a: [read], mode: data }], verdict: pass, rules: [] }
+- { name: both-clouds-change, seed: bootstrap, changes: { aws: true, gcp: true }, verdict: pass, rules: [] }
+- { name: only-the-edge-changes, seed: traffic-weights, changes: { aws: false, gcp: false, global: true }, verdict: pass, rules: [] }

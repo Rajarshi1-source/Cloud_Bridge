@@ -1,0 +1,54 @@
+# The two decisions that get an exam before they get a say: which plans are destructive, and where traffic should go.
+# plan-risk: every labelled destructive plan caught, at most one alarm in ten false.
+# steering:  no latency or capacity breach in any replay, no move on noise, and no saving lost against the baseline.
+name: evals
+
+on:
+  pull_request:
+    paths: &paths
+      - "control-plane/plan-risk/**"
+      - "control-plane/steering/**"
+      - "evals/plan-risk/**"
+      - "evals/steering/**"
+      - ".github/workflows/evals.yml"
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  eval:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: plan-risk, run: evals/plan-risk/run_eval.py }
+          - { name: steering, run: evals/steering/backtest.py }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14"
+      - run: pip install --disable-pip-version-check numpy==2.5.0 PyYAML==6.0.3
+      - name: ${{ matrix.name }} eval gate
+        shell: bash                # with pipefail, or tee would hide a failed gate
+        env:
+          EVAL: ${{ matrix.run }}
+        run: |
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          python "$EVAL" --out "$RUNNER_TEMP/result.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: eval-${{ matrix.name }}
+          path: ${{ runner.temp }}/result.json
+          if-no-files-found: ignore
+          retention-days: 30

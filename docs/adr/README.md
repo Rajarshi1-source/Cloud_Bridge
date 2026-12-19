@@ -30,7 +30,7 @@ Each entry says what forced the decision, what was chosen, what was turned down 
 
 **Turned down.** CLI workspaces as the cloud boundary (they share a backend and credentials); Crossplane (a control-plane cluster to run and secure before the first cell exists); Terragrunt or Terramate today (the switch point is about 25 stacks or a third cloud).
 
-**Cost.** Real differences stay real, and the leaky-abstraction register is due in Week 8.
+**Cost.** Real differences stay real, and [the leaky-abstraction register](../leaky-abstractions.md) names twelve.
 
 ## 4. One owner per object
 
@@ -84,7 +84,7 @@ Each entry says what forced the decision, what was chosen, what was turned down 
 
 **Decision.** Prometheus in agent mode in each cell, `remote_write` outbound through Access to one central receiver. Argo CD's notifications and OpenCost's numbers leave the same way. The control plane is off the request path: if it dies, users are still served.
 
-**Cost.** The central receiver is a single store. Past about 1M active series or 30 days of retention, the same protocol moves to Mimir or Thanos Receive with no change in the cells. OpenCost is the exception to "nothing needs a way in": it exits without a Prometheus to query, and its chart can't send Access headers, so it has run only on the twin, where it's off by default because a canary doesn't fit beside it in 3 GiB. Real cells need a query path first, and a query-capable Prometheus in the cell doesn't fit 2 GiB.
+**Cost.** The central receiver is a single store. Past about 1M active series or 30 days of retention, the same protocol moves to Mimir or Thanos Receive with no change in the cells. Two things in a cell have to ask the central Prometheus a question, canary analysis and OpenCost, and a query-capable Prometheus in the cell doesn't fit 2 GiB. So a small proxy in the cell holds a read-only token and calls out through Access, still with no way in. OpenCost stays off by default, because a canary doesn't fit beside it in 3 GiB.
 
 ## 10. Unit cost from FOCUS, in Postgres
 
@@ -121,3 +121,33 @@ Each entry says what forced the decision, what was chosen, what was turned down 
 **Turned down.** Kubernetes for the control plane (a third cluster, for a handful of containers).
 
 **Cost.** One VM is one failure domain for dashboards, the recommender and lease renewal. Cells keep serving, and sell until their leases expire. Built and checked offline only, because no account exists yet.
+
+## 14. The recommender proposes, and mostly says no
+
+**Forces.** Average cost per request flatters whichever cell carries more traffic, because fixed cost is spread thinner. A cost optimiser pointed at live traffic can cause an outage to save a few rupees, and with noisy bills it can talk itself into moving every week.
+
+**Decision.** Once a week, fit each cell's daily cost as a fixed part plus a part per request, and search the splits from 10/90 to 90/10. Act only when the marginal costs differ by more than three standard errors. Never go past measured capacity with 20% headroom, the p95 limit, 20 points a week, or 10 points beyond a share that has been seen. Reversing the last move needs twice the saving. Then open a pull request on one file. Missing, old or unconvertible data is a refusal, and a drained cell is never refilled for cost.
+
+**Turned down.** An autopilot. A solver (two cells are one dimension, and a grid can be explained). The usual two standard errors: replayed on two clouds that cost the same, it moved traffic in 22% of 200 nine-week histories, and three did so in 2% without losing any saving in the scenarios.
+
+**Cost.** It needs three weeks of bills before its first opinion, and "not significant" will be its usual answer. Its backtest is synthetic until real history exists, so it proves the policy and not the savings.
+
+## 15. Rules decide plan risk, and an override leaves a name
+
+**Forces.** A plan that replaces a database looks much like one that renames a tag, and reviewers skim. A language model can describe a plan, but can't be trusted with the one mistake that matters.
+
+**Decision.** A short list of rules over the plan's JSON, graded on 73 labelled plans, seven of them taken from Terraform unedited. CI fails if one destructive plan gets through, or if more than one alarm in ten is false. A block passes only with a label added after the plan could be read. The comment and the control plane name whoever added it. A model may add a summary, and never a verdict.
+
+**Turned down.** A model as judge. Blocking on resource count alone. An override with no record.
+
+**Cost.** The rules know the resource types listed in them, so a new stateful type needs a line and a case, and the eval fails if the case is missing. Anyone who may label may override.
+
+## 16. An alert may start a workflow, and nothing else
+
+**Forces.** A slow burn is exactly what Cloudflare's health check misses, and at 3 a.m. the first useful step is always the same. But automation that can move production traffic is a new way to lose both clouds.
+
+**Decision.** Alertmanager posts to ansible-rulebook on the control-plane VM. Its only power is a GitHub token that starts workflows. Outside production it starts a drill, at most once an hour per environment, so two burning cells can't bounce traffic between them. In production it starts the evacuation workflow, which waits for a person.
+
+**Turned down.** Running the playbooks from the control plane: it would need cloud and Cloudflare credentials, on a VM inside one of the two clouds.
+
+**Cost.** It depends on GitHub being up. If it isn't, the alert still reaches Slack, and a person can run the playbook or the break-glass script.

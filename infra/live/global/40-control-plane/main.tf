@@ -21,7 +21,7 @@ locals {
   # One service token per caller, so one leak or rotation doesn't touch the others.
   token_hosts = {
     metrics-writer = "metrics.${local.domain}" # the cells' Prometheus agents
-    prom-reader    = "prom.${local.domain}"    # a drill's or a ring promotion's runner
+    prom-reader    = "prom.${local.domain}"    # a drill's or a ring promotion's runner, and a cell's canary analysis
     cp-client      = "cp-api.${local.domain}"  # the same runners, and the parity check
   }
   stored = merge(

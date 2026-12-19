@@ -105,7 +105,7 @@ jobs:
           TO_CELL: ${{ steps.drill.outputs.to }}
         run: |
           mkdir -p docs/drills
-          path="docs/drills/$(date -u +%F)-$FROM_CELL-to-$TO_CELL.md"
+          path="docs/drills/$(date -u +%F-%H%M)-$FROM_CELL-to-$TO_CELL.md"
           curl -fsS -m 30 -H "Authorization: Bearer $CB_CP_TOKEN" \
             -H "CF-Access-Client-Id: $CB_CP_ACCESS_ID" -H "CF-Access-Client-Secret: $CB_CP_ACCESS_SECRET" \
             "$CB_CP_URL/drills/latest/report.md" -o "$path"
@@ -115,7 +115,7 @@ jobs:
         if: always() && steps.report.outcome == 'success'
         with:
           token: ${{ secrets.CB_BOT_TOKEN || github.token }}
-          branch: drill/report
+          branch: drill/report-${{ github.run_id }}   # its own, or a second drill replaces an unmerged report
           delete-branch: true
           add-paths: ${{ steps.report.outputs.path }}
           commit-message: "drill: ${{ env.FROM_CELL }} to ${{ steps.drill.outputs.to }}"

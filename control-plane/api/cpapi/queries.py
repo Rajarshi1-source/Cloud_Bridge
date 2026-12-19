@@ -87,6 +87,53 @@ LAST_DRILL = """
 SELECT extract(epoch FROM max(finished_at))::float FROM drills WHERE outcome = 'completed'
 """
 
+# What the recommender fits, per cell and day: the cell's whole bill in INR, its users' requests and its p95. A cost
+# with no exchange rate within a week gives a null, never a guess. Days are UTC, as in COST_PER_1K.
+STEERING_DAYS = """
+WITH bill AS (
+  SELECT c.cb_cell AS cell_id, (c.charge_period_start AT TIME ZONE 'UTC')::date AS day, c.billing_currency AS currency,
+         sum(c.effective_cost) AS cost
+  FROM cost_line_items c
+  WHERE c.charge_category = 'Usage' AND c.cb_cell = ANY(%s)
+    AND c.charge_period_start >= current_date - 35 AND c.charge_period_start < current_date
+  GROUP BY 1, 2, 3
+),
+in_inr AS (
+  SELECT b.cell_id, b.day, b.currency, b.cost * CASE WHEN b.currency = 'INR' THEN 1 ELSE (
+    SELECT f.rate FROM fx_daily f WHERE f.from_ccy = b.currency AND f.to_ccy = 'INR' AND f.day BETWEEN b.day - 7 AND b.day
+    ORDER BY f.day DESC LIMIT 1) END AS cost
+  FROM bill b
+),
+daily AS (  -- one line without a rate makes the whole day's cost unknown, where sum() would skip it
+  SELECT cell_id, day, CASE WHEN bool_and(cost IS NOT NULL) THEN sum(cost) END AS cost,
+         array_agg(DISTINCT currency) FILTER (WHERE cost IS NULL) AS unconverted
+  FROM in_inr GROUP BY 1, 2
+)
+SELECT d.cell_id, d.day::text AS day, d.cost::float AS cost, d.unconverted, r.requests, r.p95_ms::float AS p95_ms
+FROM daily d LEFT JOIN request_volume_daily r ON r.cell_id = d.cell_id AND r.day = d.day AND r.service = 'api-gateway'
+ORDER BY d.day, d.cell_id
+"""
+
+# Compared with whatever was in force before it, so even the first change has a direction.
+LAST_DIRECTION = """
+SELECT sign(aws - before)::int AS direction FROM (
+  SELECT source, applied_at, (weights->>'aws')::int AS aws, lag((weights->>'aws')::int) OVER (ORDER BY applied_at) AS before
+  FROM traffic_changes) changes
+WHERE source = 'recommender' AND before IS NOT NULL ORDER BY applied_at DESC LIMIT 1
+"""
+
+
+def steering_days(found: list[dict], clouds: dict[str, str]) -> dict:
+    """The fit's days, keyed by cloud. The newest billed day is still filling up, so it dates the data and isn't fitted."""
+    latest = {cloud: max((r["day"] for r in found if clouds[r["cell_id"]] == cloud), default=None) for cloud in ("aws", "gcp")}
+    as_of = None if None in latest.values() else min(latest.values())
+    days: dict[str, dict] = {}
+    for r in found:
+        if as_of and r["day"] < as_of:
+            days.setdefault(r["day"], {"day": r["day"]})[clouds[r["cell_id"]]] = {k: r[k] for k in ("cost", "requests", "p95_ms")}
+    return {"billing_as_of": as_of, "days": [days[d] for d in sorted(days)][-28:],
+            "unconverted": sorted({c for r in found for c in r["unconverted"] or []})}
+
 
 def rows(conn, sql: str, *params) -> list[dict]:
     cursor = conn.execute(sql, params or None)

@@ -86,15 +86,38 @@ Built in Week 7, and never run on a real account. Each workflow reports "not mea
 5. Turn each one on when its part is ready: `CB_DRILL_ENABLED`, `CB_RING_PROMOTE_ENABLED` and `CB_PARITY_ENABLED`, all `true`.
 6. Give the cells `CB_ARGO_DISPATCH_TOKEN`, a fine-grained token with Contents write on this repository only, and configure them again. Argo CD then reports each finished sync, which starts a parity run and, for the canary ring, the soak.
 
+7. Give the cells `CF_PROM_CLIENT_ID` and `CF_PROM_CLIENT_SECRET` (Secret Manager, `cb-cp-prom-reader`) when you configure them. That is how a canary's analysis reaches the central Prometheus through Access. Then set `observability.enabled` and `analysis.enabled` to `true` in **both** budget cells' values, in one PR.
+8. Alerts can start work once the control-plane playbook ran with `CB_GITHUB_TOKEN`, a fine-grained token with Actions write on this repository only. A fast burn then starts `drill.yml` outside prod, at most once an hour. In prod it starts `evacuate.yml`, which waits for a reviewer in `traffic-prod`.
+9. The steering recommender needs nothing switched on: `steer.yml` runs every Monday once `CB_CP_URL` is set, and refuses until both clouds have 21 days of bills, requests and latency. A bill in dollars also needs a rate, recorded at least weekly:
+
+   ```bash
+   docker compose -f control-plane/deploy/compose.yaml --profile jobs run --rm collector fx --currency USD --rate <rate> --source "RBI reference rate"
+   ```
+
 Still to do with the first real cell: **parity can't reach it yet.** `parity.yml` needs a cloud login and a kubeconfig. Until then, turning it on reports every check as unknown and fails.
 
 ## What a PR shows
 
-One sticky comment, updated in place, with a row per affected stack: change counts, cost delta and the
+One sticky comment, updated in place, with a row per affected stack: change counts, plan risk, cost delta and the
 Conftest result. Both clouds sit side by side, and a change that plans on only one cloud is called out.
 The static checks (tflint, Trivy, Conftest's own tests) are in the same comment.
 
-The plan-risk verdict joins the comment in Week 8.
+### When plan risk says block
+
+A block means the plan destroys something that holds data, removes the load balancer, or opens a port other than 80 or 443 to the world. The rules are in `control-plane/plan-risk/rules.py`, and they decide alone.
+
+If the change is meant:
+
+1. Read the plan in the comment.
+2. Add the `allow-destructive` label. Every check runs again, and the comment names you as the one who allowed it. With a control plane, `plan_risk_reports` keeps that too, and an override that couldn't be recorded doesn't count.
+
+The label only counts if it was added after a plan of the newest commit had finished, since nobody could have read it before. So a new commit needs the label taken off and put on again. A stack with no verdict at all can't be overridden.
+
+At apply, the fresh plan is judged again, and a block is refused unless the merged PR carried the label.
+
+**What this doesn't stop:** anyone who can label can allow, including the PR's author. The rules run from the PR's own code, so a PR that edits them needs a careful reader. Required reviewers on the apply environments are the second pair of eyes.
+
+**Optional summary.** With `CB_LLM_BASE_URL` and `CB_LLM_MODEL` (variables) and `CB_LLM_API_KEY` (secret), a language model adds three sentences to the comment, from any endpoint that speaks the OpenAI chat format. It gets resource addresses and never values, has no say in the verdict, and is dropped if it names a resource that isn't in the plan. It hasn't been tried against a real model.
 
 ## What happens on merge
 

@@ -1,0 +1,53 @@
+# Costs are invented and in no real currency. They only have to make the right answer known in advance.
+# "now" is what the gate must see at the end; max_reversals defaults to 0 and violations must always be 0.
+- name: gcp-cheaper-marginal
+  days: 90
+  noise: 0.01
+  cells:
+    aws: { fixed_day: 900, marginal_per_1k: 0.30, capacity_rps: 120, p95_base_ms: 120, p95_knee_share: 0.85 }
+    gcp: { fixed_day: 600, marginal_per_1k: 0.22, capacity_rps: 70, p95_base_ms: 130, p95_knee_share: 0.95 }
+  expect: { direction: towards_gcp }
+
+- name: aws-cheaper-but-gcp-capacity-tight
+  days: 90
+  noise: 0.01
+  cells:
+    aws: { fixed_day: 900, marginal_per_1k: 0.18, capacity_rps: 120, p95_base_ms: 120, p95_knee_share: 0.95 }
+    gcp: { fixed_day: 600, marginal_per_1k: 0.25, capacity_rps: 30, p95_base_ms: 130, p95_knee_share: 0.6 }
+  expect: { direction: towards_aws }
+
+# Any move here is the model reacting to noise. Some will happen by chance: the gate is on how often.
+- name: equal-costs-noise-only
+  days: 90
+  noise: 0.08
+  cells:
+    aws: { fixed_day: 800, marginal_per_1k: 0.24, capacity_rps: 120, p95_base_ms: 120, p95_knee_share: 0.95 }
+    gcp: { fixed_day: 800, marginal_per_1k: 0.24, capacity_rps: 120, p95_base_ms: 120, p95_knee_share: 0.95 }
+  expect: { direction: none, max_moved: 0.05 }
+
+# AWS is cheaper, but 70% is already more than it can carry: cost must not keep it there.
+- name: starts-unsafe-aws-overloaded
+  days: 90
+  noise: 0.01
+  cells:
+    aws: { fixed_day: 900, marginal_per_1k: 0.18, capacity_rps: 45, p95_base_ms: 120, p95_knee_share: 0.95 }
+    gcp: { fixed_day: 600, marginal_per_1k: 0.25, capacity_rps: 120, p95_base_ms: 130, p95_knee_share: 0.95 }
+  expect: { direction: towards_gcp }
+
+# A real but small difference near the noise: a naive policy goes 70, 50, 70.
+- name: small-gap-near-noise-no-oscillation
+  days: 120
+  noise: 0.05
+  cells:
+    aws: { fixed_day: 900, marginal_per_1k: 0.24, capacity_rps: 120, p95_base_ms: 120, p95_knee_share: 0.95 }
+    gcp: { fixed_day: 600, marginal_per_1k: 0.22, capacity_rps: 120, p95_base_ms: 125, p95_knee_share: 0.95 }
+  expect: { max_wrong_way: 0.05 }
+
+# The cheaper cell gets slow past half the traffic. k6 measured that as its capacity, which is what stops the move.
+- name: latency-knee-blocks-savings
+  days: 90
+  noise: 0.01
+  cells:
+    aws: { fixed_day: 900, marginal_per_1k: 0.30, capacity_rps: 120, p95_base_ms: 120, p95_knee_share: 0.95 }
+    gcp: { fixed_day: 600, marginal_per_1k: 0.15, capacity_rps: 33, p95_base_ms: 150, p95_knee_share: 0.5 }
+  expect: { direction: towards_gcp, max_gcp_share: 0.6 }

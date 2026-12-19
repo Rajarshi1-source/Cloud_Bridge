@@ -129,7 +129,7 @@ drill_run() { # from-cell, optional hold and step wait for a shorter rehearsal
   git -C "$REPO" -c safe.directory='*' diff --quiet -- infra/live/global/30-traffic/terraform.tfvars.json && drill_ok "the reviewed weights file was never touched" || drill_bad "the drill changed terraform.tfvars.json"
   curl -sS -m 10 "http://127.0.0.1:${CB_TWIN_API_PORT:-8010}/metrics" | grep -q cb_last_drill_success_timestamp && drill_ok "the API publishes the drill's time, which clears ExitPlanEvidenceStale" || drill_bad "no drill timestamp in /metrics"
   mkdir -p "$REPO/docs/drills"
-  report="$REPO/docs/drills/$(date -u +%F)-$from-to-$to-twin.md"
+  report="$REPO/docs/drills/$(date -u +%F-%H%M)-$from-to-$to-twin.md"
   curl -sS -m 15 -H "Authorization: Bearer $(drill_env_value control-plane/api.env CB_CP_TOKEN)" "http://127.0.0.1:${CB_TWIN_API_PORT:-8010}/drills/$id/report.md" >"$report"
   [ -z "$(cp_sql "SELECT shift_started_at FROM drills WHERE id='$id'")" ] || drill_client_section "$id" >>"$report"
   echo "report: $report"

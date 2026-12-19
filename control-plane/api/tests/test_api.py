@@ -18,6 +18,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 from cpapi import capacity as cap  # noqa: E402
 from cpapi import drills  # noqa: E402
 from cpapi import main  # noqa: E402
+from cpapi import queries  # noqa: E402
 
 HEADERS = {"Authorization": "Bearer test-token"}
 MEASURED = {"perPodRps": {"api-gateway": 40, "order-service": 8, "inventory-service": 48},
@@ -155,6 +156,44 @@ class Routes(unittest.TestCase):
             answer = self.client.get("/capacity/cb-aws-local", headers=HEADERS)
         self.assertEqual(answer.status_code, 409)
         self.assertIn("never measured", answer.text)
+
+
+class Steering(unittest.TestCase):
+    CLOUDS = {"cb-aws-x": "aws", "cb-gcp-x": "gcp"}
+
+    def row(self, cell, day, cost=1.0, unconverted=None):
+        return {"cell_id": cell, "day": day, "cost": cost, "unconverted": unconverted, "requests": 10, "p95_ms": 5.0}
+
+    def test_the_older_bill_dates_the_data_and_its_newest_day_is_not_fitted(self):
+        found = [self.row(c, d) for c in self.CLOUDS for d in ("2026-12-01", "2026-12-02")] + [self.row("cb-aws-x", "2026-12-03")]
+        answer = queries.steering_days(found, self.CLOUDS)
+        self.assertEqual(answer["billing_as_of"], "2026-12-02")
+        self.assertEqual([d["day"] for d in answer["days"]], ["2026-12-01"])
+        self.assertEqual(set(answer["days"][0]), {"day", "aws", "gcp"})
+
+    def test_one_cloud_without_a_bill_is_no_date_and_no_days(self):
+        answer = queries.steering_days([self.row("cb-aws-x", "2026-12-01")], self.CLOUDS)
+        self.assertEqual((answer["billing_as_of"], answer["days"]), (None, []))
+
+    def test_a_currency_with_no_rate_is_named(self):
+        self.assertEqual(queries.steering_days([self.row("cb-aws-x", "2026-12-01", None, ["USD"])], self.CLOUDS)["unconverted"], ["USD"])
+
+
+class Refusals(unittest.TestCase):
+    def setUp(self):
+        main.app.dependency_overrides[main.db] = lambda: Conn()
+        self.client = TestClient(main.app)
+        self.addCleanup(main.app.dependency_overrides.clear)
+
+    def test_a_move_without_its_pull_request_is_not_stored(self):
+        body = {"current_weights": {"aws": 70, "gcp": 30}, "proposed": {"aws": 60, "gcp": 40}, "est_saving_inr_month": 1,
+                "binding_constraint": "none", "model": {}, "backtest": {}, "data_as_of": "2026-12-01T00:00:00Z"}
+        self.assertEqual(self.client.post("/steering/recommendations", json=body, headers=HEADERS).status_code, 422)
+
+    def test_an_override_needs_a_name_and_a_block(self):
+        body = {"pr_number": 1, "stack": "s", "plan_sha256": "a" * 64, "findings": [], "overridden": True}
+        for extra in ({"verdict": "block"}, {"verdict": "warn", "approver": "someone"}):
+            self.assertEqual(self.client.post("/plan-risk/reports", json={**body, **extra}, headers=HEADERS).status_code, 422, extra)
 
 
 class DrillArithmetic(unittest.TestCase):

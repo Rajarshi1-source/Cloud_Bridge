@@ -42,7 +42,7 @@ with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
   compose --progress quiet --profile jobs build twin-collector
   cost_sql -d allocator -c "DROP DATABASE IF EXISTS $COST_DB WITH (FORCE)" -c "CREATE DATABASE $COST_DB"
   local f
-  for f in "$REPO"/control-plane/migrations/V*.sql; do cost_sql -d "$COST_DB" <"$f"; done
+  while read -r f; do cost_sql -d "$COST_DB" <"$f"; done < <(printf '%s\n' "$REPO"/control-plane/migrations/V*.sql | sort -V)
   cost_ok "migrations V1-V$(ls "$REPO"/control-plane/migrations/V*.sql | wc -l) apply to an empty database"
   collect cells | sed 's/^/     /'
 

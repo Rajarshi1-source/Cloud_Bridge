@@ -500,8 +500,17 @@ The order follows Rev 2 §4.3 and ships first: **a public multi-cloud link by th
 - **D6:** `control-plane/plan-risk` rules and CLI, `evals/plan-risk` (60 plans, block recall = 1.0, precision ≥ 0.90), the audited `allow-destructive` override, and an optional LLM explainer behind the adapter.
 - **EDA:** `rulebooks/cell-degraded.yml` with throttle. Prod only ever proposes.
 - **D7:** budget and managed profiles behind one interface (already delivered in weeks 1–3; verified by the contract test).
-- **D8:** `docs/leaky-abstractions.md` (12 rows), `docs/scaling-decisions.md`, ADRs.
+- **D8:** `docs/leaky-abstractions.md` (12 rows), `docs/scaling.md`, ADRs.
 - **README** per Rev 2 §28, with live numbers only.
+- **Status (20 Dec 2026):** every item is built, and nothing on the cut line was cut. Verified on the local twin (`twin.sh steer`, `twin.sh eda`, `twin.sh canary`) and by two evals in CI (`evals.yml`). "Done when" is met with one gap: each README claim links to a report, an eval or a twin command, because there's no live panel to link to. Results are in `docs/runbooks/local-twin.md`. What changed from the plan above:
+  - **The recommender acts at 3 standard errors, not 2.** At 2, pure noise moved traffic in 22% of replays.
+  - **It converts currencies, and says whose rate it used.** AWS bills in dollars and GCP may bill in rupees. With no recent rate, it refuses.
+  - **73 labelled plans, not 60,** seven of them unedited from Terraform's mock providers. The skill's starter rules score 0.576 recall on them, so they were rewritten.
+  - **An override counts only if the label is newer than the plan.** Otherwise it would approve something nobody had read.
+  - **EDA starts GitHub workflows and runs no playbook that moves traffic.** The control plane sits in one of the two clouds, so it holds no cloud credentials.
+  - **Cells have a query path.** A small proxy adds the Access token, so canary analysis and OpenCost can reach the central Prometheus on a real cell. Both ran through it on the twin. OpenCost stays off by default, for memory.
+  - **Found on the way:** a second drill on one day overwrote the first one's report, a new twin failed on migration V10, `evacuate.yml` cut a reason at its first space, and the twin's edge went down where Cloudflare's wouldn't.
+  - **Not done, and not possible without accounts:** the live link, the control-plane VM, parity on real cells and a real bill. The demo video and interview rehearsal are the author's to record. The LLM explainer has never met a real model.
 - **Cut line** (Rev 2 §4.4), dropped in this order: LLM explainer → EDA → automated ring promotion → recommender automation → managed Valkey. **Never cut:** the live link, the parity check, one drill report, and the cost-per-request panel.
 
 ---

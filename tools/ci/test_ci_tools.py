@@ -100,6 +100,34 @@ class Comment(unittest.TestCase):
             comment, _ = render_pr_comment.render(root)
         self.assertIn("One-sided change", comment)
 
+    def risky(self, gate, risk=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            self.write(root, "report-aws", {"stack": "s", "cloud": "aws", "status": "planned", "counts": {"add": 1, "change": 0, "destroy": 1}})
+            finding = {"rule": "stateful-destroy", "verdict": "block", "address": "aws_db_instance.x", "why": "deletes a resource that holds data"}
+            (root / "report-aws" / "risk.json").write_text(json.dumps(risk or {"verdict": "block", "findings": [finding]}), encoding="utf-8")
+            (root / "gate.json").write_text(json.dumps(gate), encoding="utf-8")
+            return render_pr_comment.render(root)
+
+    def test_a_blocked_plan_fails_and_says_how_to_allow_it(self):
+        comment, failed = self.risky({"blocked": ["s"], "missing": [], "override": None, "recorded": False, "passed": False})
+        self.assertEqual(failed, 1)
+        self.assertIn("⛔ block", comment)
+        self.assertIn("aws_db_instance.x", comment)
+        self.assertIn("allow-destructive", comment)
+
+    def test_an_override_names_its_approver_and_where_it_was_kept(self):
+        gate = {"blocked": ["s"], "missing": [], "override": {"approver": "someone", "at": "T"}, "recorded": True, "passed": True}
+        comment, failed = self.risky(gate)
+        self.assertEqual(failed, 0)
+        self.assertIn("allowed** in `s` by `someone`", comment)
+        self.assertIn("recorded in the control plane", comment)
+
+    def test_a_plan_nobody_judged_fails(self):
+        comment, failed = self.risky({"blocked": [], "missing": ["s"], "override": None, "recorded": False, "passed": False})
+        self.assertEqual(failed, 1)
+        self.assertIn("was not judged", comment)
+
     def test_what_was_not_measured_is_never_shown_as_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
@@ -107,7 +135,7 @@ class Comment(unittest.TestCase):
             comment, failed = render_pr_comment.render(root)
         self.assertEqual(failed, 0)
         self.assertIn("not planned: CI identity not configured", comment)
-        self.assertEqual(comment.count("not measured"), 2)
+        self.assertEqual(comment.count("not measured"), 3)
         self.assertNotIn("0.00", comment)
 
 

@@ -1,0 +1,6 @@
+---
+# ansible-rulebook wants a file. Both playbooks only call HTTP APIs, so there's nothing else in it.
+all:
+  hosts:
+    localhost:
+      ansible_connection: local

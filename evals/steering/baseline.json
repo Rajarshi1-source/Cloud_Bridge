@@ -1,0 +1,20 @@
+{
+  "gcp-cheaper-marginal": {
+    "saving_vs_static_pct": 10.2
+  },
+  "aws-cheaper-but-gcp-capacity-tight": {
+    "saving_vs_static_pct": 5.17
+  },
+  "equal-costs-noise-only": {
+    "saving_vs_static_pct": 0.0
+  },
+  "starts-unsafe-aws-overloaded": {
+    "saving_vs_static_pct": -2.78
+  },
+  "small-gap-near-noise-no-oscillation": {
+    "saving_vs_static_pct": 0.01
+  },
+  "latency-knee-blocks-savings": {
+    "saving_vs_static_pct": 8.76
+  }
+}

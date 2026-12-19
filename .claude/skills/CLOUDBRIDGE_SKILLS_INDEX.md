@@ -11,7 +11,7 @@ Each description says what the skill owns **and** which sibling owns the neighbo
 **Status: verification complete.**
 - Trigger/routing accuracy: 57/57 after one description fix.
 - With-skill vs without-skill output benchmark: 112/112 vs 47/112 assertions.
-- All four extractable CI evals pass.
+- All four extractable CI evals pass on the cases they ship with. The built ones are stricter (Week 8): the starter's plan-risk rules score 0.576 recall on `evals/plan-risk`. Each skill's "As built" section wins over its starter code.
 
 ## Skill map
 

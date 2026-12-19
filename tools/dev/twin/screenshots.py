@@ -37,9 +37,15 @@ with sync_playwright() as playwright:
     page = browser.new_page(viewport={"width": 1280, "height": 800}, locale="en-US")  # the image's en-US@posix stops Grafana loading
     for name, url in pages:
         page.goto(url, wait_until="networkidle", timeout=60000)
-        page.wait_for_timeout(4000 if "grafana" in name else 500)
+        if "grafana" in name:  # its queries start after the page has settled, and it offers Cancel while they run
+            page.wait_for_timeout(5000)
+            page.get_by_text("Cancel", exact=True).wait_for(state="hidden", timeout=90000)
+            page.locator('[data-testid="data-testid Panel data error message"]').wait_for(state="hidden", timeout=5000)
+            if not page.locator("canvas").count():
+                sys.exit(f"{name}: no panel drew anything")
+        page.wait_for_timeout(1000)
         if "failed to load its application files" in page.inner_text("body"):
             sys.exit(f"{name}: Grafana didn't load")
-        page.screenshot(path=f"{OUT}/{name}.png", full_page="grafana" not in name)
+        page.screenshot(path=f"{OUT}/{name}.png", full_page=not name.endswith(("overview", "traffic")))  # the weight history only grows
         print(name)
     browser.close()

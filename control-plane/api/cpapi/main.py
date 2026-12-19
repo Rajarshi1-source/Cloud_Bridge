@@ -287,6 +287,8 @@ def traffic_change(change: TrafficIn, conn=Depends(db)) -> dict[str, str]:
     try:
         row = conn.execute("INSERT INTO traffic_changes (weights, source, pr_url, drill_id) VALUES (%s::jsonb, %s, %s, %s) RETURNING id",
                            (json.dumps(change.weights), change.source, change.pr_url, change.drill_id)).fetchone()
+        if change.source == "recommender":
+            conn.execute("UPDATE steering_recommendations SET decided = 'merged' WHERE pr_url = %s AND decided = 'pending'", (change.pr_url,))
     except psycopg.errors.RaiseException as refused:  # the trigger enforces sum = 100 and the warm floor
         raise HTTPException(422, str(refused).splitlines()[0]) from refused
     return {"id": str(row[0])}
@@ -336,6 +338,91 @@ def store_snapshot(snapshot: SnapshotIn, conn=Depends(db)) -> dict[str, str]:
 @app.get("/parity", dependencies=[Depends(auth)])
 def parity(env: str = DEFAULT_ENV, conn=Depends(db)) -> dict[str, Any]:
     return {**queries.parity(conn, env), "as_of": now()}
+
+
+# ---------- steering ----------
+class RecommendationIn(BaseModel):
+    current_weights: dict[str, int]
+    proposed: dict[str, int]
+    est_saving_inr_month: float
+    binding_constraint: str
+    model: dict[str, Any]
+    backtest: dict[str, Any]
+    data_as_of: datetime
+    pr_url: str | None = None
+
+
+@app.get("/steering/inputs", dependencies=[Depends(auth)])
+def steering_inputs(env: str = DEFAULT_ENV, conn=Depends(db)) -> dict[str, Any]:
+    """Everything the weekly recommender needs. It decides nothing: that happens in the workflow, in reviewed code."""
+    clouds = {r["id"]: r["cloud"] for r in queries.rows(conn, "SELECT id, cloud::text AS cloud FROM cells WHERE env = %s ORDER BY id", env)}
+    if sorted(clouds.values()) != ["aws", "gcp"]:
+        raise HTTPException(409, f"environment {env!r} needs exactly one cell on each cloud")
+    applied = conn.execute("SELECT weights FROM traffic_changes ORDER BY applied_at DESC LIMIT 1").fetchone()
+    direction = conn.execute(queries.LAST_DIRECTION).fetchone()
+    capacity = {}
+    for cell, cloud in clouds.items():
+        try:
+            summary = capacity_of(conn, cell)[0]
+            capacity[cloud] = {k: summary[k] for k in ("capacity_rps", "peak_rps_7d")}
+        except HTTPException as refused:
+            capacity[cloud] = {"error": refused.detail}
+    return {"as_of": now(), "env": env, "currency": "INR", "applied_weights": applied[0] if applied else None,
+            "last_direction": direction[0] if direction else 0, "capacity": capacity,
+            **queries.steering_days(queries.rows(conn, queries.STEERING_DAYS, list(clouds)), clouds)}
+
+
+@app.post("/steering/recommendations", status_code=201, dependencies=[Depends(auth)])
+def store_recommendation(rec: RecommendationIn, conn=Depends(db)) -> dict[str, str]:
+    moved = rec.proposed != rec.current_weights
+    if moved and not rec.pr_url:
+        raise HTTPException(422, "a proposed change needs its pull request")
+    with conn.transaction():
+        conn.execute("UPDATE steering_recommendations SET decided = 'closed' WHERE decided = 'pending'")  # this run replaces it
+        row = conn.execute("""INSERT INTO steering_recommendations (current_weights, proposed, est_saving_inr_month, binding_constraint,
+                                model, backtest, data_as_of, pr_url, decided)
+                              VALUES (%s::jsonb, %s::jsonb, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s) RETURNING id""",
+                           (json.dumps(rec.current_weights), json.dumps(rec.proposed), rec.est_saving_inr_month, rec.binding_constraint,
+                            json.dumps(rec.model), json.dumps(rec.backtest), rec.data_as_of, rec.pr_url if moved else None,
+                            "pending" if moved else "no_change")).fetchone()
+    return {"id": str(row[0])}
+
+
+@app.get("/steering/recommendations", dependencies=[Depends(auth)])
+def recommendations(conn=Depends(db)) -> dict[str, Any]:
+    return {"as_of": now(), "recommendations": queries.rows(conn, """
+        SELECT id, current_weights, proposed, est_saving_inr_month::float AS est_saving_inr_month, binding_constraint, model, backtest,
+               data_as_of, pr_url, decided, created_at FROM steering_recommendations ORDER BY created_at DESC LIMIT 20""")}
+
+
+# ---------- plan risk ----------
+class PlanRiskIn(BaseModel):
+    pr_number: int = Field(gt=0)
+    stack: str
+    plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    verdict: Literal["pass", "warn", "block"]
+    overridden: bool = False
+    approver: str | None = None
+    findings: list[dict[str, Any]]
+
+
+@app.post("/plan-risk/reports", status_code=201, dependencies=[Depends(auth)])
+def store_plan_risk(report: PlanRiskIn, conn=Depends(db)) -> dict[str, str]:
+    if report.overridden and not (report.approver and report.verdict == "block"):
+        raise HTTPException(422, "only a block can be overridden, and only by someone with a name")
+    row = conn.execute("""INSERT INTO plan_risk_reports (pr_number, stack, plan_sha256, verdict, overridden, approver, findings)
+                          VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb)
+                          ON CONFLICT (pr_number, stack, plan_sha256) DO UPDATE SET verdict = EXCLUDED.verdict,
+                            overridden = EXCLUDED.overridden, approver = EXCLUDED.approver, findings = EXCLUDED.findings RETURNING id""",
+                       (report.pr_number, report.stack, report.plan_sha256, report.verdict, report.overridden,
+                        report.approver if report.overridden else None, json.dumps(report.findings))).fetchone()
+    return {"id": str(row[0])}
+
+
+@app.get("/plan-risk/reports", dependencies=[Depends(auth)])
+def plan_risk_reports(conn=Depends(db)) -> dict[str, Any]:
+    return {"as_of": now(), "reports": queries.rows(conn, """SELECT id, pr_number, stack, plan_sha256, verdict, overridden, approver,
+        findings, created_at FROM plan_risk_reports ORDER BY created_at DESC LIMIT 50""")}
 
 
 # ---------- what the dashboard reads ----------

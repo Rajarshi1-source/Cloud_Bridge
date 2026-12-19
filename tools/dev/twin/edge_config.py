@@ -75,9 +75,12 @@ def render(domain: str, weights: dict[str, int]) -> dict:
             "healthCheck": {},  # report down when every weighted cell is down, so failover kicks in
         }
     }
-    services["app"] = {
-        "failover": {"service": "weighted", "fallback": f"cell-{FALLBACK}", "healthCheck": {}}
+    # Cloudflare's fallback pool takes traffic whatever its health says. With a health check here, one
+    # missed probe on the last cell standing left the edge answering 503 by itself for 10 seconds.
+    services["fallback"] = {
+        "loadBalancer": {k: v for k, v in services[f"cell-{FALLBACK}"]["loadBalancer"].items() if k != "healthCheck"}
     }
+    services["app"] = {"failover": {"service": "weighted", "fallback": "fallback"}}
     routers = {
         "app": {
             "rule": f"Host(`{host}`)",

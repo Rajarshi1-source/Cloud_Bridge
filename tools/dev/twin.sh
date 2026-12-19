@@ -18,6 +18,8 @@
 #   bash tools/dev/twin.sh drill-checks    # refusals, a gate that aborts and compensates, break-glass, pre-warm
 #   bash tools/dev/twin.sh canary          # a good canary is promoted, a bad one aborted, the ring gate on real numbers
 #   bash tools/dev/twin.sh notify          # a sync reaches the GitHub stand-in as repository_dispatch
+#   bash tools/dev/twin.sh eda [burn aws|gcp]  # the rulebook: what an alert starts, once. burn: from a real failure to its drill
+#   bash tools/dev/twin.sh steer           # the recommender on sample days in a scratch database; the real one is refused
 #   bash tools/dev/twin.sh screenshots     # the README's images, from what the twin has measured
 #   bash tools/dev/twin.sh burn aws|gcp    # stop order-service for real: CellSLOBurnFast must page
 #   bash tools/dev/twin.sh capacity aws|gcp  # k6: per-pod RPS into gitops/cells/<cell>/capacity.yaml
@@ -129,13 +131,13 @@ control_plane_db() { # the control plane's real migrations, and the weights the 
     || cp_psql -d allocator -c "CREATE DATABASE controlplane"
   cp_psql -d controlplane -c "CREATE TABLE IF NOT EXISTS twin_migrations (name text PRIMARY KEY)"
   local f name
-  for f in "$REPO"/control-plane/migrations/V*.sql; do
+  while read -r -u 3 f; do             # by version: in name order, V10 comes before V1
     name=$(basename "$f")
     [ -z "$(cp_psql -d controlplane -Atc "SELECT 1 FROM twin_migrations WHERE name='$name'" | tr -d '\r')" ] || continue
     cp_psql -d controlplane <"$f"
     cp_psql -d controlplane -c "INSERT INTO twin_migrations VALUES ('$name')"
     echo "control plane: applied $name"
-  done
+  done 3< <(printf '%s\n' "$REPO"/control-plane/migrations/V*.sql | sort -V)
   cp_psql -d controlplane -c "ALTER ROLE cp_reader PASSWORD '$(cat "$TWIN_DIR/observability/grafana-secrets/cp_reader_password")'"
   cp_psql -d controlplane -c "ALTER ROLE cp_writer PASSWORD '$(cat "$TWIN_DIR/control-plane/cp_writer_password")'"
   record_weights
@@ -198,7 +200,8 @@ publish() { # snapshot the working tree (tracked + untracked, minus .gitignore) 
 
 render() { # the budget roles, run against directories the cells mount
   docker build -q -t "$TOOLBOX_IMAGE" -f "$REPO/tools/dev/ansible-toolbox.Dockerfile" "$REPO/tools/dev" >/dev/null
-  local cloud out metrics_secret
+  local cloud out metrics_secret prom_secret
+  prom_secret=$(sed -n 's/^CF_ACCESS_CLIENT_SECRET=//p' "$TWIN_DIR/access/prom.env")
   metrics_secret=$(sed -n 's/^CF_ACCESS_CLIENT_SECRET=//p' "$TWIN_DIR/access/metrics.env")
   for cloud in $CELLS; do
     if ! out=$(docker run --rm -v "$REPO":/work:ro -v "$TWIN_DIR":/twin -e ANSIBLE_CONFIG=/work/ansible/ansible.cfg \
@@ -210,7 +213,8 @@ render() { # the budget roles, run against directories the cells mount
           -e argocd_autodeploy_dispatch_url="http://$NET.10:5000" \
           -e cell_secrets_access_team_domain="$(access_issuer)" -e cell_secrets_access_aud="$TWIN_ACCESS_AUD" \
           -e cell_secrets_access_allowed_client_ids="$TWIN_ALLOCATOR_ID" \
-          -e cell_secrets_metrics_client_id="$TWIN_METRICS_ID" -e cell_secrets_metrics_client_secret="$metrics_secret" 2>&1); then
+          -e cell_secrets_metrics_client_id="$TWIN_METRICS_ID" -e cell_secrets_metrics_client_secret="$metrics_secret" \
+          -e cell_secrets_prom_client_id="$TWIN_PROM_ID" -e cell_secrets_prom_client_secret="$prom_secret" 2>&1); then
       echo "$out"; echo "render failed for cb-$cloud-local"; exit 1
     fi
     echo "ansible: cb-$cloud-local $(grep -oE 'ok=[0-9]+ +changed=[0-9]+' <<<"$out" | tr -s ' ')"
@@ -254,7 +258,9 @@ reload_observability() { # the files are mounted, so neither process notices the
 refresh() { # tell Argo CD to fetch the new snapshot now instead of at its 3-minute poll
   for cloud in $CELLS; do
     for app in $(kc "$cloud" -n argocd get applications -o name 2>/dev/null); do
-      kc "$cloud" -n argocd annotate "$app" argocd.argoproj.io/refresh=hard --overwrite >/dev/null
+      # An add-on just switched off can vanish between the list and here; anything else still stops the sync.
+      kc "$cloud" -n argocd annotate "$app" argocd.argoproj.io/refresh=hard --overwrite >/dev/null \
+        || ! kc "$cloud" -n argocd get "$app" >/dev/null 2>&1
     done
   done
 }
@@ -386,6 +392,8 @@ case "${1:-}" in
   outage) outage "${2:-}" ;;
   observe) source "$REPO/tools/dev/twin/observe.sh"; observe ;;
   burn) source "$REPO/tools/dev/twin/observe.sh"; burn "${2:-}" ;;
+  steer) source "$REPO/tools/dev/twin/steer.sh"; steer ;;
+  eda) source "$REPO/tools/dev/twin/eda.sh"; eda "${@:2}" ;;
   drill) source "$REPO/tools/dev/twin/drill.sh"; drill_run "${2:-aws}" ;;
   drill-checks) source "$REPO/tools/dev/twin/drill.sh"; drill_checks "${@:2}" ;;
   canary) source "$REPO/tools/dev/twin/canary.sh"; canary_checks ;;
@@ -398,5 +406,5 @@ case "${1:-}" in
   kubectl) case "${2:-}" in aws|gcp) kc "${@:2}" ;; *) echo "kubectl aws|gcp ARGS..."; exit 2 ;; esac ;;
   down) compose down; echo "stopped; cells, data and certificates kept (purge removes them)" ;;
   purge) compose down -v; as_root "rm -rf /twin/*"; echo "removed the twin's volumes and $TWIN_DIR" ;;
-  *) sed -n '2,25p' "$0"; exit 2 ;;
+  *) sed -n '2,32p' "$0"; exit 2 ;;
 esac

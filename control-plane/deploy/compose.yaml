@@ -109,6 +109,22 @@ services:
     mem_limit: 64m
     restart: unless-stopped
 
+  # What a fast burn starts: a drill outside prod, a proposal in prod. It can start a workflow and nothing else.
+  eda:
+    build: ../eda
+    env_file:
+      - ${CB_CP_ENV_DIR}/api.env
+      - ${CB_CP_ENV_DIR}/eda.env       # CB_GITHUB_REPO and CB_GITHUB_TOKEN
+    environment:
+      CB_CP_API: http://control-plane-api:8010
+      ANSIBLE_CONFIG: /work/ansible/ansible.cfg
+    volumes:
+      - ../../ansible:/work/ansible:ro
+      - ../../infra/live/global/30-traffic:/work/infra/live/global/30-traffic:ro
+    mem_limit: 512m
+    depends_on: [control-plane-api]
+    restart: unless-stopped
+
   blackbox:
     image: prom/blackbox-exporter:v0.29.1
     command: [--config.file=/etc/blackbox/blackbox.yml]

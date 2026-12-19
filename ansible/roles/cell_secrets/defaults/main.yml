@@ -11,5 +11,9 @@ cell_secrets_access_allowed_client_ids: "{{ lookup('ansible.builtin.env', 'CF_AC
 cell_secrets_metrics_client_id: "{{ lookup('ansible.builtin.env', 'CF_METRICS_CLIENT_ID') }}"
 cell_secrets_metrics_client_secret: "{{ lookup('ansible.builtin.env', 'CF_METRICS_CLIENT_SECRET') }}"
 cell_secrets_metrics_ca: ""
+# What canary analysis and OpenCost query the central Prometheus with: read only. Empty: no prom-reader Secret, so
+# neither can be switched on.
+cell_secrets_prom_client_id: "{{ lookup('ansible.builtin.env', 'CF_PROM_CLIENT_ID') }}"
+cell_secrets_prom_client_secret: "{{ lookup('ansible.builtin.env', 'CF_PROM_CLIENT_SECRET') }}"
 # A fine-grained GitHub token limited to this repository's Contents write (repository_dispatch).
 cell_secrets_dispatch_token: "{{ lookup('ansible.builtin.env', 'CB_ARGO_DISPATCH_TOKEN') }}"

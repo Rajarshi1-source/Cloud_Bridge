@@ -109,7 +109,7 @@ Week 6 on the twin: `twin.sh parity` injects real drift into one cell, one check
 
 ## As built (Week 7, on the twin)
 
-- **Canary analysis** is a `ClusterAnalysisTemplate` reading the central Prometheus, run as **background analysis** from step 1 until promotion. `analysis.enabled` needs a query endpoint; without one the steps are plain pauses.
+- **Canary analysis** is a `ClusterAnalysisTemplate` reading the central Prometheus, run as **background analysis** from step 1 until promotion. It asks `http://prom-query.<monitoring namespace>:9090`, the cell's own proxy, which adds the token from Secret `prom-reader` (Ansible writes it from `CF_PROM_CLIENT_ID/SECRET`) and calls out through Access. With `analysis.enabled` off, the steps are plain pauses.
 - **Errors are read from the canary pod** (`podTemplateHashValue: Latest`, `pod=~"<service>-<hash>-.*"`). Read across the service, a broken release measured 0, 0, 0, 7% and 0 and was promoted. A pod with no requests gives an empty answer, which is an error, not a failure, and errors retry every 10 s, not every interval: `consecutiveErrorLimit` 30 was only 5 minutes and aborted healthy releases, so it's 200.
 - **p95 waits for warm-up.** `initialDelay: 2m` on the latency metric: a healthy release went from 41 ms to 405 ms on its cold JVM and was aborted.
 - **A canary pod needs requests.** The JDK client's connections stay open for 30 s idle, so at low rates the old pod took about ten times the new one's orders, and in some runs the new pod got none. `-Djdk.httpclient.keepalive.timeout=1` on the gateway and order-service makes quiet traffic spread; at high rates connections stay pinned until idle, so no weight here is exact.

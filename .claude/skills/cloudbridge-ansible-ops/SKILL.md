@@ -116,6 +116,16 @@ Rules the saga learned from running, not from design:
 
 Test with `tools/dev/twin.sh drill aws|gcp` and `twin.sh drill-checks [refusals gate_aborts break_glass prewarm blind_gate]`. To inject a gate failure, delete a NetworkPolicy with Argo's controller stopped: zero replicas makes pre-warm wait instead of the gate failing.
 
+## As built (Week 8, Event-Driven Ansible)
+
+`rulebooks/cell-degraded.yml` in its own image (`control-plane/eda`, ansible-rulebook 1.3.2, Java 21, about 100 MiB idle). Where it differs from the text above, this wins:
+- **It starts GitHub workflows and runs no saga itself.** The control plane sits in one of the two clouds, so it holds one token with Actions write, and no cloud or Cloudflare credentials.
+- **The throttle groups by environment, not cell.** Grouped by cell, two burning cells each start a drill, and traffic bounces between them. 60 minutes outside prod, 30 in prod.
+- **An alert with no `cb_env` starts nothing.**
+- **ansible-rulebook needs an inventory file:** `-i localhost,` is refused.
+
+Check it with `twin.sh eda` and, for a real failure, `twin.sh eda burn aws`.
+
 ## Interview soundbites
 
 - "Health-based failover asks *is it up?* My playbook asks *can it take the load?* — and refuses if the answer is no."

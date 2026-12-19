@@ -67,6 +67,10 @@
         ALLOCATOR_CELLS={{ control_plane_cells | to_json }}
         CF_ACCESS_CLIENT_ID={{ control_plane_allocator_token.client_id }}
         CF_ACCESS_CLIENT_SECRET={{ control_plane_allocator_token.client_secret }}
+    - file: eda.env
+      content: |
+        CB_GITHUB_REPO={{ control_plane_github_repo }}
+        CB_GITHUB_TOKEN={{ control_plane_github_token }}
     - file: tunnel.env
       content: |
         TUNNEL_TOKEN={{ control_plane_tunnel_token }}

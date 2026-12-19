@@ -80,13 +80,17 @@ jobs:
         run: |
           to=$([ "$FROM_CELL" = aws ] && echo gcp || echo aws)
           echo "to=$to" >>"$GITHUB_OUTPUT"
+          # As JSON: in key=value form the reason would end at its first space, and "x min_capacity_ratio=0" would
+          # switch off the capacity check.
           ansible-playbook -i localhost, -c local playbooks/evacuate.yml \
-            -e from_cell="$FROM_CELL" -e to_cell="$to" -e mode=real -e break_glass="$BREAK_GLASS" -e reason="$REASON"
+            -e from_cell="$FROM_CELL" -e to_cell="$to" -e mode=real -e break_glass="$BREAK_GLASS" -e "$(jq -cn '{reason: env.REASON}')"
       - name: Commit the weights now in force
         env:
           TO_CELL: ${{ steps.saga.outputs.to }}
         run: |
-          printf '{\n  "weights": {\n    "%s": 0,\n    "%s": 100\n  }\n}\n' "$FROM_CELL" "$TO_CELL" >infra/live/global/30-traffic/terraform.tfvars.json
+          file=infra/live/global/30-traffic/terraform.tfvars.json
+          jq --arg from "$FROM_CELL" --arg to "$TO_CELL" '.weights[$from] = 0 | .weights[$to] = 100' "$file" >weights.tmp   # the other keys stay
+          mv weights.tmp "$file"
       - uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
         with:
           token: ${{ secrets.CB_BOT_TOKEN || github.token }}
