@@ -1,0 +1,81 @@
+# The canary ring's release goes on to the main ring: after it has synced and is healthy, a 30-minute soak, burn
+# under 1 and p95 within 10% of the main ring. A newer sync cancels the wait and starts the soak again. The output
+# is a PR: a person merges it. Off until a real environment exists, and "not measured" is never a promotion.
+name: ring-promote
+
+on:
+  repository_dispatch:
+    types: [argocd-synced]         # from Argo CD's notifications (gitops/bootstrap/argocd-notifications.yaml.tftpl)
+  workflow_dispatch:
+    inputs:
+      soak_seconds:
+        description: Seconds to wait before reading the numbers
+        type: number
+        default: 1800
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: ring-promote
+  cancel-in-progress: true
+
+jobs:
+  promote:
+    # Every Application in every cell reports. Only the canary ring's services start a promotion.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.client_payload.ring == 'ring-canary' && github.event.client_payload.app != 'platform-addons')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CONFIGURED: ${{ vars.CB_RING_PROMOTE_ENABLED }}
+      CB_ENV: ${{ vars.CB_DRILL_ENV }}
+      SOAK_SECONDS: ${{ inputs.soak_seconds || 1800 }}
+    steps:
+      - name: Report when nothing is configured
+        if: env.CONFIGURED != 'true'
+        run: |
+          echo "::notice::Nothing was promoted: this repository has no live cells (CB_RING_PROMOTE_ENABLED is unset)."
+          {
+            echo "### Ring promotion: not measured"
+            echo "No numbers were read and no PR was opened. This is not a pass."
+          } >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.CONFIGURED == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: env.CONFIGURED == 'true'
+        with:
+          python-version: "3.14"
+      - name: Soak
+        if: env.CONFIGURED == 'true'
+        run: sleep "$SOAK_SECONDS"
+      - name: Ask the gate
+        if: env.CONFIGURED == 'true'
+        env:
+          CB_PROM_URL: ${{ vars.CB_PROM_URL }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CB_PROM_ACCESS_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CB_PROM_ACCESS_SECRET }}
+        shell: bash                # the default shell has no pipefail: tee would turn a failed gate into a pass
+        run: python tools/ring_gate.py --canary "cb-gcp-$CB_ENV" --main "cb-aws-$CB_ENV" --window "$((SOAK_SECONDS / 60))m" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Copy the digests
+        if: env.CONFIGURED == 'true'
+        run: |
+          pip install --disable-pip-version-check PyYAML==6.0.3
+          python tools/bump_ring.py --ring ring-main --from-ring ring-canary
+      - uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        if: env.CONFIGURED == 'true'
+        with:
+          token: ${{ secrets.CB_BOT_TOKEN || github.token }}
+          branch: release/main
+          delete-branch: true
+          add-paths: gitops/releases/ring-main.yaml
+          commit-message: "release(main): promote the canary ring"
+          title: "release(main): promote the canary ring → AWS"
+          labels: release,ring-main
+          body: |
+            The canary ring passed its gate in [this run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+            Merging deploys the same digests to the AWS cell.

@@ -14,6 +14,11 @@
 #   bash tools/dev/twin.sh observe         # metrics through Access, rules, split, Grafana
 #   bash tools/dev/twin.sh parity          # inject drift one check at a time: each must fail, then restore
 #   bash tools/dev/twin.sh cost            # the ledger on sample FOCUS files in a scratch database; the real one stays empty
+#   bash tools/dev/twin.sh drill aws|gcp   # the real playbooks, with traffic: a report in docs/drills/
+#   bash tools/dev/twin.sh drill-checks    # refusals, a gate that aborts and compensates, break-glass, pre-warm
+#   bash tools/dev/twin.sh canary          # a good canary is promoted, a bad one aborted, the ring gate on real numbers
+#   bash tools/dev/twin.sh notify          # a sync reaches the GitHub stand-in as repository_dispatch
+#   bash tools/dev/twin.sh screenshots     # the README's images, from what the twin has measured
 #   bash tools/dev/twin.sh burn aws|gcp    # stop order-service for real: CellSLOBurnFast must page
 #   bash tools/dev/twin.sh capacity aws|gcp  # k6: per-pod RPS into gitops/cells/<cell>/capacity.yaml
 #   bash tools/dev/twin.sh outage aws|gcp  # pause a whole cell; traffic must move; then restore it
@@ -34,6 +39,7 @@ TWIN_ACCESS_AUD=twin-admin
 TWIN_ALLOCATOR_ID=twin-allocator.access
 TWIN_METRICS_ID=twin-metrics.access
 TWIN_CP_ID=twin-cp.access
+TWIN_PROM_ID=twin-prom.access
 access_issuer() { echo "http://$NET.7:443"; }
 HOST="app.$DOMAIN"
 CELLS="aws gcp"
@@ -72,25 +78,28 @@ pki() { # local stand-ins for the Cloudflare Origin CA certificate and the edge 
   issue edge-admin "DNS:admin-aws.$DOMAIN,DNS:admin-gcp.$DOMAIN"
   issue edge-metrics "DNS:metrics.$DOMAIN"
   issue edge-cp "DNS:cp.$DOMAIN"
+  issue edge-prom "DNS:prom.$DOMAIN"
   chmod 0644 "$d"/*.crt "$d"/*.key   # read by the toolbox and Traefik containers; local test keys only
   echo "pki: twin CA, origin and edge certificates in $d"
 }
 
 access() { # the service tokens the Access stand-in knows: the allocator's, the metrics agents', and one the cells don't allow
   local d="$TWIN_DIR/access"; mkdir -p "$d"
-  [ -f "$d/allocator.env" ] && [ -f "$d/metrics.env" ] && [ -f "$d/cp.env" ] && return
+  [ -f "$d/allocator.env" ] && [ -f "$d/metrics.env" ] && [ -f "$d/cp.env" ] && [ -f "$d/prom.env" ] && return
   # An older twin keeps the tokens it has, so the cells' secrets don't change.
-  local secret other metrics cp
+  local secret other metrics cp prom
   saved() { sed -n 's/^CF_ACCESS_CLIENT_SECRET=//p' "$d/$1" 2>/dev/null || true; }
   secret=$(saved allocator.env); secret=${secret:-$(openssl rand -hex 32)}
   metrics=$(saved metrics.env); metrics=${metrics:-$(openssl rand -hex 32)}
   cp=$(saved cp.env); cp=${cp:-$(openssl rand -hex 32)}
+  prom=$(saved prom.env); prom=${prom:-$(openssl rand -hex 32)}
   other=$(openssl rand -hex 32)
   printf 'CF_ACCESS_CLIENT_ID=%s\nCF_ACCESS_CLIENT_SECRET=%s\n' "$TWIN_ALLOCATOR_ID" "$secret" >"$d/allocator.env"
   printf 'CF_ACCESS_CLIENT_ID=%s\nCF_ACCESS_CLIENT_SECRET=%s\n' "$TWIN_METRICS_ID" "$metrics" >"$d/metrics.env"
   printf 'CF_ACCESS_CLIENT_ID=%s\nCF_ACCESS_CLIENT_SECRET=%s\n' "$TWIN_CP_ID" "$cp" >"$d/cp.env"
-  printf '{"%s": "%s", "twin-other.access": "%s", "%s": "%s", "%s": "%s"}\n' "$TWIN_ALLOCATOR_ID" "$secret" "$other" "$TWIN_METRICS_ID" "$metrics" "$TWIN_CP_ID" "$cp" >"$d/service-tokens.json"
-  chmod 0644 "$d"/allocator.env "$d"/metrics.env "$d"/cp.env "$d"/service-tokens.json   # local test tokens, read by the containers
+  printf 'CF_ACCESS_CLIENT_ID=%s\nCF_ACCESS_CLIENT_SECRET=%s\n' "$TWIN_PROM_ID" "$prom" >"$d/prom.env"
+  printf '{"%s": "%s", "twin-other.access": "%s", "%s": "%s", "%s": "%s", "%s": "%s"}\n' "$TWIN_ALLOCATOR_ID" "$secret" "$other" "$TWIN_METRICS_ID" "$metrics" "$TWIN_CP_ID" "$cp" "$TWIN_PROM_ID" "$prom" >"$d/service-tokens.json"
+  chmod 0644 "$d"/allocator.env "$d"/metrics.env "$d"/cp.env "$d"/prom.env "$d"/service-tokens.json   # local test tokens, read by the containers
   echo "access: service tokens in $d"
 }
 
@@ -198,6 +207,7 @@ render() { # the budget roles, run against directories the cells mount
           -e cb_cell="cb-$cloud-local" -e cb_cloud="$cloud" -e cb_ring="$(ring_of "$cloud")" \
           -e twin_dir="/twin/cb-$cloud-local" -e twin_pki=/twin/pki \
           -e twin_git_url="http://$NET.6/git/cloud_bridge.git" \
+          -e argocd_autodeploy_dispatch_url="http://$NET.10:5000" \
           -e cell_secrets_access_team_domain="$(access_issuer)" -e cell_secrets_access_aud="$TWIN_ACCESS_AUD" \
           -e cell_secrets_access_allowed_client_ids="$TWIN_ALLOCATOR_ID" \
           -e cell_secrets_metrics_client_id="$TWIN_METRICS_ID" -e cell_secrets_metrics_client_secret="$metrics_secret" 2>&1); then
@@ -376,6 +386,11 @@ case "${1:-}" in
   outage) outage "${2:-}" ;;
   observe) source "$REPO/tools/dev/twin/observe.sh"; observe ;;
   burn) source "$REPO/tools/dev/twin/observe.sh"; burn "${2:-}" ;;
+  drill) source "$REPO/tools/dev/twin/drill.sh"; drill_run "${2:-aws}" ;;
+  drill-checks) source "$REPO/tools/dev/twin/drill.sh"; drill_checks "${@:2}" ;;
+  canary) source "$REPO/tools/dev/twin/canary.sh"; canary_checks ;;
+  screenshots) source "$REPO/tools/dev/twin/canary.sh"; screenshots ;;
+  notify) source "$REPO/tools/dev/twin/canary.sh"; notify_check ;;
   capacity) source "$REPO/tools/dev/twin/observe.sh"; capacity "${2:-}" ;;
   parity) source "$REPO/tools/dev/twin/parity.sh"; parity_drift ;;
   cost) source "$REPO/tools/dev/twin/cost.sh"; cost_ledger ;;
@@ -383,5 +398,5 @@ case "${1:-}" in
   kubectl) case "${2:-}" in aws|gcp) kc "${@:2}" ;; *) echo "kubectl aws|gcp ARGS..."; exit 2 ;; esac ;;
   down) compose down; echo "stopped; cells, data and certificates kept (purge removes them)" ;;
   purge) compose down -v; as_root "rm -rf /twin/*"; echo "removed the twin's volumes and $TWIN_DIR" ;;
-  *) sed -n '2,20p' "$0"; exit 2 ;;
+  *) sed -n '2,25p' "$0"; exit 2 ;;
 esac

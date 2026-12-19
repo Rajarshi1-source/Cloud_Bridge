@@ -219,3 +219,11 @@ python3 evals/steering/backtest.py
 - observability-dashboard: as-built capacity inputs with no kube-state-metrics, the API's refusals, gauges that exist only once true.
 - gitops-delivery: `twin.sh parity` and `twin.sh cost`.
 - cell-services: a 503 from the gateway's fallback doesn't mean the order failed; warm a cold cell with a real order.
+
+**2026-12-19 — ansible-ops, gitops-delivery, finops-steering, observability-dashboard, cloudflare-traffic, iac-pipeline (Week 7, verified on the twin)**
+- ansible-ops: "As built" section. HPA minimums, step filtering, a blind gate, `aborted` against `rolled_back`, and the 5-minute window one drill leaves for the next.
+- gitops-delivery: canary analysis against the central Prometheus, p95 waiting out a cold JVM, what server-side apply won't revert, and Argo CD notifications.
+- finops-steering: allocation through outbound metrics, and why OpenCost has run only on the twin.
+- observability-dashboard: the `prom.` query host, and SLIs that leave out `/admin`.
+- cloudflare-traffic: break-glass records through Access.
+- iac-pipeline: a gate piped into `tee` needs `shell: bash`.

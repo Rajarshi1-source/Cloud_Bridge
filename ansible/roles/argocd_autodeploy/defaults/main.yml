@@ -2,3 +2,7 @@
 argocd_autodeploy_chart_version: "10.10.5"     # Argo CD v3.5.5
 # The same file Terraform renders for managed cells (one template, two renderers).
 argocd_autodeploy_appset_template: "{{ playbook_dir }}/../../gitops/bootstrap/applicationset.yaml.tftpl"
+argocd_autodeploy_notifications_template: "{{ playbook_dir }}/../../gitops/bootstrap/argocd-notifications.yaml.tftpl"
+# Where a cell reports a finished sync: GitHub's repository_dispatch, which needs no inbound path to the cell.
+argocd_autodeploy_dispatch_url: https://api.github.com
+argocd_autodeploy_repo: Rajarshi1-source/Cloud_Bridge

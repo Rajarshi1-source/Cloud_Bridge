@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 
 from allocator.core import CellView, Config, Grant, Lease, clip, committed, overrun, plan, remaining_stock
 from allocator.cycle import CellUnreachable, StaleGrant, run_cycle
+from allocator.weights import current_weights
 
 NOW = datetime(2026, 11, 2, 12, 0, tzinfo=UTC)
 CFG = Config(lease_ttl=timedelta(minutes=15), regrant_margin=timedelta(seconds=60))
@@ -278,6 +279,27 @@ class NeverOversell(unittest.TestCase):
         lease = Lease(sold=5, granted=50, epoch=1, expires_at=NOW)
         self.assertEqual(committed(lease, NOW + timedelta(seconds=59), CFG), 50)
         self.assertEqual(committed(lease, NOW + timedelta(seconds=60), CFG), 5)
+
+
+class Weights(unittest.TestCase):
+    FILE = {"aws": 70, "gcp": 30}
+
+    def answer(self, weights):
+        return lambda: {"changes": [{"weights": weights}]}
+
+    def test_the_last_applied_change_wins_over_the_file(self):
+        self.assertEqual(current_weights(self.FILE, "http://cp", "t", self.answer({"aws": 0, "gcp": 100})), {"aws": 0, "gcp": 100})
+
+    def test_the_file_answers_when_the_control_plane_cannot(self):
+        def down():
+            raise OSError("connection refused")
+        self.assertEqual(current_weights(self.FILE, "http://cp", "t", down), self.FILE)
+        self.assertEqual(current_weights(self.FILE, "http://cp", "t", lambda: {"changes": []}), self.FILE)
+        self.assertEqual(current_weights(self.FILE, None, None), self.FILE)
+
+    def test_a_malformed_change_is_never_used(self):
+        self.assertEqual(current_weights(self.FILE, "http://cp", "t", self.answer({"aws": 50})), self.FILE)
+        self.assertEqual(current_weights(self.FILE, "http://cp", "t", self.answer({"aws": 60, "gcp": 60})), self.FILE)
 
 
 if __name__ == "__main__":

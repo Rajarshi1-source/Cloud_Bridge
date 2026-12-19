@@ -1,5 +1,10 @@
 {{- if .Values.analysis.enabled }}
-# Rollout step `analysis` uses clusterScope: true, so this must stay a ClusterAnalysisTemplate.
+{{- $service := "{{args.service}}" }}
+{{- $cell := "{{args.cell}}" }}
+{{- $users := printf `service="%s",cb_cell="%s",uri!~"/actuator.*|/healthz.*|/admin.*"` $service $cell }}
+{{- $canary := printf `%s,pod=~"%s-{{args.canary-hash}}-.*"` $users $service }}
+# The Rollout runs this in the background, from the first step until it is promoted or stopped, so neither metric has
+# a count. It must stay a ClusterAnalysisTemplate: the Rollout uses clusterScope: true.
 apiVersion: argoproj.io/v1alpha1
 kind: ClusterAnalysisTemplate
 metadata:
@@ -8,26 +13,35 @@ spec:
   args:
     - name: service
     - name: cell
+    - name: canary-hash
   metrics:
+    # The canary pod's own errors. Across the service they vanish: the old pod took about ten times the new one's orders,
+    # and a broken order-service read 0, 0, 0, 7% and 0, and was promoted. A canary with no requests in the window has an empty
+    # answer, which is an error and not a failure, so a quiet pod can't stop a release. Errors are retried every 10 s,
+    # not every interval, so the limit is about half an hour. A quiet pod can't vouch for one either: the ring gate
+    # still reads the whole cell after promotion.
     - name: error-rate
       interval: 1m
-      count: 5
       failureLimit: 1
+      consecutiveErrorLimit: 200
       successCondition: result[0] < {{ .Values.analysis.maxErrorRate }}
       provider:
         prometheus:
           address: {{ .Values.analysis.prometheusAddress }}
           query: |
-            sum(rate(http_server_requests_seconds_count{service="{{ "{{" }}args.service{{ "}}" }}",cb_cell="{{ "{{" }}args.cell{{ "}}" }}",status=~"5.."}[2m]))
-            / sum(rate(http_server_requests_seconds_count{service="{{ "{{" }}args.service{{ "}}" }}",cb_cell="{{ "{{" }}args.cell{{ "}}" }}"}[2m]))
+            (sum(rate(http_server_requests_seconds_count{ {{- $canary }},status=~"5.."}[2m])) or vector(0))
+            / (sum(rate(http_server_requests_seconds_count{ {{- $canary }}}[2m])) > 0)
+    # The whole service, since one pod's few requests make no percentile. A new JVM's first requests are slow (41 ms
+    # became 405 ms on a healthy release), so this waits until they've left the window; a real regression is still slow.
+    # An unreachable Prometheus stops the canary here, after four errors in a row.
     - name: p95
+      initialDelay: 2m
       interval: 1m
-      count: 5
       failureLimit: 1
       successCondition: result[0] < {{ .Values.analysis.maxP95Seconds }}
       provider:
         prometheus:
           address: {{ .Values.analysis.prometheusAddress }}
           query: |
-            histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{service="{{ "{{" }}args.service{{ "}}" }}",cb_cell="{{ "{{" }}args.cell{{ "}}" }}"}[2m])))
+            histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{ {{- $users }}}[2m])))
 {{- end }}

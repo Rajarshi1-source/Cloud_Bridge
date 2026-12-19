@@ -811,9 +811,9 @@ curl -m 10 -k https://THE-IP/healthz/cell
 ### What won't work yet
 
 Each cell may only sell what the lease allocator grants it. The allocator is built, but it runs on the
-control-plane computer that arrives in Week 6, so placing a real order is refused with
-`out-of-stock-in-cell` until then. Dashboards and canary analysis arrive in Weeks 5–7. That's expected at
-this stage.
+control-plane computer, so placing a real order is refused with `out-of-stock-in-cell` until you set that
+up. It's built: follow "Switching on the control plane" in `docs/runbooks/iac-pipeline.md`. Dashboards and
+drills need it too.
 
 ---
 

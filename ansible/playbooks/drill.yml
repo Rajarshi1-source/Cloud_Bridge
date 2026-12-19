@@ -1,0 +1,39 @@
+---
+# The whole rehearsal: evacuate, hold at 100%, fail back. Stays open until it has failed back, so a drill whose
+# way back broke never counts as evidence. The report comes from GET /drills/latest/report.md.
+#   ansible-playbook playbooks/drill.yml -e from_cell=aws -e to_cell=gcp
+- name: Evacuate (drill mode)
+  ansible.builtin.import_playbook: evacuate.yml
+  vars:
+    mode: drill
+
+- name: Hold at 100%
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/traffic.yml
+  vars:
+    from_cell: aws
+    to_cell: gcp
+    mode: drill
+    hold_minutes: 10
+    burn_abort: 6.0
+    p95_abort_ms: 600
+    gate_requires_data: true
+  tasks:
+    - name: Observe the target cell at 100%
+      ansible.builtin.pause:
+        minutes: "{{ hold_minutes }}"
+
+    # Recorded, not gated: from here the only way out is back, which is the next play.
+    - name: Measure how the target cell held up
+      ansible.builtin.include_tasks: tasks/measure_cell.yml
+      vars:
+        measure_seq: 100
+        measure_hold: true
+
+- name: Fail back
+  ansible.builtin.import_playbook: failback.yml
+  vars:
+    mode: drill

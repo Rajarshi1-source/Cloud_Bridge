@@ -57,6 +57,8 @@ services:
           - admin-aws.${CB_TWIN_DOMAIN:-cloudbridge.example}
           - admin-gcp.${CB_TWIN_DOMAIN:-cloudbridge.example}
           - app.${CB_TWIN_DOMAIN:-cloudbridge.example}   # the blackbox probe goes through the edge
+          - cp.${CB_TWIN_DOMAIN:-cloudbridge.example}    # a drill's runner reaches these as from outside
+          - prom.${CB_TWIN_DOMAIN:-cloudbridge.example}
 
   # Stands in for Cloudflare Access: turns a service token into the signed JWT the cells validate, and
   # serves the signing keys. Reuses the toolbox image for its Python and cryptography. Port 443 (plain
@@ -72,6 +74,8 @@ services:
       ACCESS_METRICS_CLIENT_ID: twin-metrics.access
       ACCESS_CP_HOST: cp.${CB_TWIN_DOMAIN:-cloudbridge.example}
       ACCESS_CP_CLIENT_ID: twin-cp.access
+      ACCESS_PROM_HOST: prom.${CB_TWIN_DOMAIN:-cloudbridge.example}
+      ACCESS_PROM_CLIENT_ID: twin-prom.access
     volumes:
       - ./access_standin.py:/app/access_standin.py:ro
       - ${TWIN_DIR}/access:/access
@@ -102,7 +106,10 @@ services:
     env_file:
       - path: ${TWIN_DIR}/access/allocator.env
         required: false
+      - path: ${TWIN_DIR}/control-plane/api.env
+        required: false
     environment:
+      ALLOCATOR_CP_API: http://control-plane-api:8010
       ALLOCATOR_DATABASE_URL: postgresql://allocator:allocator@twin-cp-db:5432/allocator
       ALLOCATOR_CELLS: '{"aws": "https://admin-aws.${CB_TWIN_DOMAIN:-cloudbridge.example}:8443", "gcp": "https://admin-gcp.${CB_TWIN_DOMAIN:-cloudbridge.example}:8443"}'
       ALLOCATOR_WEIGHTS_FILE: /weights/terraform.tfvars.json
@@ -132,6 +139,7 @@ services:
       CB_REPO_DIR: /repo
       CB_PROM_URL: http://prometheus:9090
       CB_ENV: local
+      CB_CAPACITY_PEAK_WINDOW: 6h   # the twin's own k6 runs reach 40 RPS: as a 7-day peak they'd refuse every drill
     ports: ["127.0.0.1:${CB_TWIN_API_PORT:-8010}:8010"]
     volumes:
       - ../../../gitops:/repo/gitops:ro
@@ -194,6 +202,7 @@ services:
     restart: unless-stopped
     networks:
       twin:
+        ipv4_address: ${CB_TWIN_NET:-172.29.80}.9   # the cells' canary analysis reaches it by IP
         aliases: [prometheus]
 
   twin-alertmanager:
@@ -254,6 +263,7 @@ services:
     restart: unless-stopped
     networks:
       twin:
+        ipv4_address: ${CB_TWIN_NET:-172.29.80}.10  # Argo CD's notifications reach it by IP, in GitHub's place
         aliases: [eda]
 
   # Argo CD in both cells follows a snapshot of this working tree (branch "twin"), so changes are

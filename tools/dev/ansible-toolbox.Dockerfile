@@ -21,4 +21,7 @@ RUN pip install --no-cache-dir \
 # Collections Molecule needs but the playbooks don't (the playbooks' own pins live in ansible/requirements.yml).
 RUN ansible-galaxy collection install community.docker:==5.4.0
 
+# So the twin's drills can run the playbooks unchanged (the Terraform task is skipped there, but must resolve).
+RUN ansible-galaxy collection install community.general:==13.5.0
+
 WORKDIR /work

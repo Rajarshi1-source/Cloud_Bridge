@@ -34,3 +34,7 @@ export function short(value: unknown, length = 28): string {
   const text = typeof value === "string" ? value : JSON.stringify(value);
   return text.length > length ? `${text.slice(0, length)}…` : text;
 }
+
+export function weights(shares: Record<string, number>): string {
+  return Object.entries(shares).sort().map(([cloud, share]) => `${cloud} ${share}`).join(", ");
+}

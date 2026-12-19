@@ -1,0 +1,12 @@
+---
+# Sets minReplicas on one cell's HPAs. The ApplicationSet ignores differences on that field, so Argo CD
+# neither reverts a pre-warm nor undoes this reset: whoever raises it has to lower it.
+- name: Set HPA minReplicas
+  ansible.builtin.command:
+    argv: "{{ set_hpa_kubectl + ['-n', 'cb-app', 'patch', 'hpa', item.service, '--type=merge', '-p', patch | to_json] }}"
+  vars:
+    patch: {spec: {minReplicas: "{{ item.min_replicas | int }}"}}
+  loop: "{{ set_hpa_services }}"
+  loop_control:
+    label: "{{ item.service }}={{ item.min_replicas }}"
+  changed_when: true

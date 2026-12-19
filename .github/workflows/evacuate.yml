@@ -1,0 +1,102 @@
+# A real evacuation. Runs only after a reviewer approves the traffic-prod environment; propose_evacuation.yml can
+# start it, but a person lets it through. Ends with a PR, so Git says what Cloudflare is doing.
+name: evacuate
+
+on:
+  workflow_dispatch:
+    inputs:
+      from_cell:
+        description: Cell to move traffic off
+        type: choice
+        options: [aws, gcp]
+        required: true
+      reason:
+        description: Why, for the audit trail
+        type: string
+        required: true
+      break_glass:
+        description: Use the Cloudflare API directly (the state backend is down)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+concurrency:
+  group: traffic
+  cancel-in-progress: false
+
+env:
+  FROM_CELL: ${{ inputs.from_cell }}
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  evacuate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: traffic-prod      # GitHub pauses here for the required reviewers
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14"
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.15.9
+          terraform_wrapper: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_APPLY_SA }}
+      - name: Install Ansible
+        run: |
+          pip install --disable-pip-version-check ansible-core==2.21.5
+          ansible-galaxy collection install community.general:==13.5.0
+      - name: Evacuate
+        id: saga
+        working-directory: ansible
+        env:
+          CB_ENV: ${{ vars.CB_DRILL_ENV }}
+          CB_CP_API: ${{ vars.CB_CP_URL }}
+          CB_PROM_URL: ${{ vars.CB_PROM_URL }}
+          CB_CP_TOKEN: ${{ secrets.CB_CP_TOKEN }}
+          CB_CP_ACCESS_ID: ${{ secrets.CB_CP_ACCESS_ID }}
+          CB_CP_ACCESS_SECRET: ${{ secrets.CB_CP_ACCESS_SECRET }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CB_PROM_ACCESS_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CB_PROM_ACCESS_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          CF_LB_ID: ${{ vars.CLOUDFLARE_LB_ID }}
+          CF_POOL_IDS: ${{ vars.CLOUDFLARE_POOL_IDS }}
+          TF_VAR_zone_id: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          TF_VAR_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          BREAK_GLASS: ${{ inputs.break_glass }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          to=$([ "$FROM_CELL" = aws ] && echo gcp || echo aws)
+          echo "to=$to" >>"$GITHUB_OUTPUT"
+          ansible-playbook -i localhost, -c local playbooks/evacuate.yml \
+            -e from_cell="$FROM_CELL" -e to_cell="$to" -e mode=real -e break_glass="$BREAK_GLASS" -e reason="$REASON"
+      - name: Commit the weights now in force
+        env:
+          TO_CELL: ${{ steps.saga.outputs.to }}
+        run: |
+          printf '{\n  "weights": {\n    "%s": 0,\n    "%s": 100\n  }\n}\n' "$FROM_CELL" "$TO_CELL" >infra/live/global/30-traffic/terraform.tfvars.json
+      - uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        with:
+          token: ${{ secrets.CB_BOT_TOKEN || github.token }}
+          branch: evacuation/weights
+          delete-branch: true
+          add-paths: infra/live/global/30-traffic/terraform.tfvars.json
+          commit-message: "evacuation: ${{ env.FROM_CELL }} drained"
+          title: "evacuation: ${{ env.FROM_CELL }} drained"
+          labels: traffic:evacuation
+          body: |
+            The evacuation in [this run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) has already been applied.
+            This commits the same weights, so the next plan on the traffic stack shows no change.
+            Reason given: ${{ inputs.reason }}

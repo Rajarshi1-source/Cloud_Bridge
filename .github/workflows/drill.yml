@@ -1,0 +1,126 @@
+# A weekly evacuation drill, from a runner outside both clouds: the escape hatch can't live in the building that's
+# on fire. Off until a real environment exists: without one the run says "not measured" and never shows a pass.
+name: drill
+
+on:
+  schedule:
+    - cron: "30 21 * * 6"          # Sunday 03:00 IST
+  workflow_dispatch:
+    inputs:
+      from_cell:
+        description: Cell to move traffic off
+        type: choice
+        options: [aws, gcp]
+        default: aws
+      break_glass:
+        description: Use the Cloudflare API directly (the state backend is down)
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  id-token: write
+
+concurrency:
+  group: traffic                   # shared with evacuate.yml: two sagas must not move the same weights
+  cancel-in-progress: false
+
+env:
+  FROM_CELL: ${{ inputs.from_cell || 'aws' }}
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  drill:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: ${{ vars.CB_DRILL_ENABLED == 'true' && 'traffic-dev' || '' }}
+    steps:
+      - name: Report when nothing is configured
+        if: vars.CB_DRILL_ENABLED != 'true'
+        run: |
+          echo "::notice::No drill ran: this repository has no live cells (CB_DRILL_ENABLED is unset)."
+          {
+            echo "### Drill: not measured"
+            echo "No traffic moved and no report was written. This is not a pass. The latest evidence is in docs/drills/."
+          } >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: vars.CB_DRILL_ENABLED == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: vars.CB_DRILL_ENABLED == 'true'
+        with:
+          python-version: "3.14"
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        if: vars.CB_DRILL_ENABLED == 'true'
+        with:
+          terraform_version: 1.15.9
+          terraform_wrapper: false
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        if: vars.CB_DRILL_ENABLED == 'true'
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_APPLY_SA }}
+      - name: Install Ansible
+        if: vars.CB_DRILL_ENABLED == 'true'
+        run: |
+          pip install --disable-pip-version-check ansible-core==2.21.5
+          ansible-galaxy collection install community.general:==13.5.0
+      - name: Run the drill
+        id: drill
+        if: vars.CB_DRILL_ENABLED == 'true'
+        working-directory: ansible
+        env:
+          CB_ENV: ${{ vars.CB_DRILL_ENV }}
+          CB_CP_API: ${{ vars.CB_CP_URL }}
+          CB_PROM_URL: ${{ vars.CB_PROM_URL }}
+          CB_CP_TOKEN: ${{ secrets.CB_CP_TOKEN }}
+          CB_CP_ACCESS_ID: ${{ secrets.CB_CP_ACCESS_ID }}
+          CB_CP_ACCESS_SECRET: ${{ secrets.CB_CP_ACCESS_SECRET }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CB_PROM_ACCESS_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CB_PROM_ACCESS_SECRET }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          CF_LB_ID: ${{ vars.CLOUDFLARE_LB_ID }}
+          CF_POOL_IDS: ${{ vars.CLOUDFLARE_POOL_IDS }}
+          TF_VAR_zone_id: ${{ vars.CLOUDFLARE_ZONE_ID }}
+          TF_VAR_account_id: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          BREAK_GLASS: ${{ inputs.break_glass || false }}
+        run: |
+          to=$([ "$FROM_CELL" = aws ] && echo gcp || echo aws)
+          echo "to=$to" >>"$GITHUB_OUTPUT"
+          ansible-playbook -i localhost, -c local playbooks/drill.yml \
+            -e from_cell="$FROM_CELL" -e to_cell="$to" -e break_glass="$BREAK_GLASS"
+      # A drill that aborted is evidence too, so the report is committed whichever way it ended.
+      - name: Fetch the report
+        id: report
+        if: always() && steps.drill.conclusion != 'skipped'
+        env:
+          CB_CP_URL: ${{ vars.CB_CP_URL }}
+          CB_CP_TOKEN: ${{ secrets.CB_CP_TOKEN }}
+          CB_CP_ACCESS_ID: ${{ secrets.CB_CP_ACCESS_ID }}
+          CB_CP_ACCESS_SECRET: ${{ secrets.CB_CP_ACCESS_SECRET }}
+          TO_CELL: ${{ steps.drill.outputs.to }}
+        run: |
+          mkdir -p docs/drills
+          path="docs/drills/$(date -u +%F)-$FROM_CELL-to-$TO_CELL.md"
+          curl -fsS -m 30 -H "Authorization: Bearer $CB_CP_TOKEN" \
+            -H "CF-Access-Client-Id: $CB_CP_ACCESS_ID" -H "CF-Access-Client-Secret: $CB_CP_ACCESS_SECRET" \
+            "$CB_CP_URL/drills/latest/report.md" -o "$path"
+          echo "path=$path" >>"$GITHUB_OUTPUT"
+          cat "$path" >>"$GITHUB_STEP_SUMMARY"
+      - uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        if: always() && steps.report.outcome == 'success'
+        with:
+          token: ${{ secrets.CB_BOT_TOKEN || github.token }}
+          branch: drill/report
+          delete-branch: true
+          add-paths: ${{ steps.report.outputs.path }}
+          commit-message: "drill: ${{ env.FROM_CELL }} to ${{ steps.drill.outputs.to }}"
+          title: "drill report: ${{ env.FROM_CELL }} to ${{ steps.drill.outputs.to }}"
+          labels: drill
+          body: |
+            The report from [this run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+            Every number in it was recorded during the drill.

@@ -1,0 +1,36 @@
+# Argo CD's notifications: when an Application has synced and is healthy, tell GitHub, which runs the
+# parity check for that cell and, for the canary ring, starts the soak before promotion. A cell only ever
+# calls out; nothing reaches into it. One template, two renderers, as for the ApplicationSet.
+# Never write a dollar-brace sequence in a comment here: both renderers would try to evaluate it.
+enabled: true
+secret:
+  create: false   # argocd-notifications-secret: cell_secrets on budget cells, the bootstrap stack on managed ones
+resources:
+  requests: { cpu: 10m, memory: 32Mi }
+  limits: { memory: 64Mi }
+notifiers:
+  service.webhook.dispatch: |
+    url: ${dispatch_url}
+    headers:
+      - name: Accept
+        value: application/vnd.github+json
+      - name: Authorization
+        value: Bearer $dispatch-token
+triggers:
+  # Once per revision: a pod restart, or Argo CD itself restarting, isn't a new release to check.
+  trigger.on-cell-synced: |
+    - description: The Application reached this revision and is healthy
+      when: app.status.operationState != nil and app.status.operationState.phase == 'Succeeded' and app.status.health.status == 'Healthy'
+      oncePer: app.status.sync.revisions
+      send: [cell-synced]
+templates:
+  template.cell-synced: |
+    webhook:
+      dispatch:
+        method: POST
+        path: /repos/${repo}/dispatches
+        body: |
+          {"event_type": "argocd-synced", "client_payload": {"cell": "${cell}", "ring": "${ring}", "app": "{{.app.metadata.name}}"}}
+subscriptions:
+  - recipients: [dispatch]
+    triggers: [on-cell-synced]

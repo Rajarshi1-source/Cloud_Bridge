@@ -107,6 +107,18 @@ Week 6 on the twin: `twin.sh parity` injects real drift into one cell, one check
 | "Add a service" | New chart from the template, add to ApplicationSet list generator, add to `bump_ring.py`, add to parity `images.digests`, add capacity entry |
 | "Speed up the pipeline" | Cache Maven via setup-java, buildx GHA cache, keep matrix per service |
 
+## As built (Week 7, on the twin)
+
+- **Canary analysis** is a `ClusterAnalysisTemplate` reading the central Prometheus, run as **background analysis** from step 1 until promotion. `analysis.enabled` needs a query endpoint; without one the steps are plain pauses.
+- **Errors are read from the canary pod** (`podTemplateHashValue: Latest`, `pod=~"<service>-<hash>-.*"`). Read across the service, a broken release measured 0, 0, 0, 7% and 0 and was promoted. A pod with no requests gives an empty answer, which is an error, not a failure, and errors retry every 10 s, not every interval: `consecutiveErrorLimit` 30 was only 5 minutes and aborted healthy releases, so it's 200.
+- **p95 waits for warm-up.** `initialDelay: 2m` on the latency metric: a healthy release went from 41 ms to 405 ms on its cold JVM and was aborted.
+- **A canary pod needs requests.** The JDK client's connections stay open for 30 s idle, so at low rates the old pod took about ten times the new one's orders, and in some runs the new pod got none. `-Djdk.httpclient.keepalive.timeout=1` on the gateway and order-service makes quiet traffic spread; at high rates connections stay pinned until idle, so no weight here is exact.
+- **"10%" on a budget cell is one new pod beside one old pod,** with no traffic router, so Rollouts' weight is only a replica count.
+- **Argo CD uses server-side apply,** so it reverts the fields it owns but leaves an annotation it never set. A test that patches an annotation must remove it itself.
+- **Notifications:** `argocd-notifications.yaml.tftpl` sends `repository_dispatch` `argocd-synced` with `cell`, `ring` and `app`, once per revision per Application (`oncePer: app.status.sync.revisions`). Secret `argocd-notifications-secret` holds `dispatch-token`. Controller memory on the twin: 27 to 43 MiB.
+- **An optional add-on needs `resources-finalizer.argocd.argoproj.io` on its Application.** Without it, switching the flag off removes the Application and leaves what it installed running, owned by nobody (OpenCost did this). The required add-ons go without, so a mistake can't take the ingress down.
+- Test with `twin.sh canary` and `twin.sh notify`.
+
 ## Interview soundbites
 
 - "My smaller cloud is my canary — multi-cloud doesn't protect you from yourself; staged rollout across clouds does."

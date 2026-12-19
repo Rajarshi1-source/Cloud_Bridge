@@ -13,7 +13,7 @@ sys.path[:0] = [str(HERE.parents[1]), str(HERE.parents[1] / "samples")]
 import pyarrow  # noqa: E402
 
 from collector.model import normalise_tags, row_from_focus  # noqa: E402
-from collector.pullers import opencost_allocation, request_volumes  # noqa: E402
+from collector.pullers import allocation_shares, request_volumes  # noqa: E402
 from collector.sources import AwsFocusSource, GcpFocusSource, rows_from_parquet  # noqa: E402
 from make_samples import SCHEMA, row  # noqa: E402
 
@@ -130,15 +130,29 @@ class Volumes(unittest.TestCase):
 
 
 class Allocation(unittest.TestCase):
+    @staticmethod
+    def series(rows):
+        return {"data": {"result": [{"metric": metric, "value": [0, value]} for metric, value in rows]}}
+
+    def answers(self, totals, used):
+        def answer(_url, params):
+            return self.series(totals if "namespace" not in params["query"] else used)
+        return answer
+
     def test_shares_are_of_the_whole_cell(self):
-        answer = {"data": [{"api-gateway": {"cpuCoreHours": 1, "ramByteHours": 1, "totalCost": 0.5},
-                            "__idle__": {"cpuCoreHours": 3, "ramByteHours": 1}}]}
-        rows = opencost_allocation("http://o", "a", date(2026, 10, 1), query=lambda *_: answer)
-        self.assertEqual(rows, [(date(2026, 10, 1), "a", "api-gateway", 0.25, 0.5, 0.5)])
+        query = self.answers([({"cb_cell": "a"}, "4")],
+                             [({"cb_cell": "a", "service": "api-gateway"}, "1"), ({"cb_cell": "a"}, "2")])
+        self.assertEqual(allocation_shares("http://p", date(2026, 10, 1), {"a"}, query=query),
+                         [(date(2026, 10, 1), "a", "api-gateway", 0.25, 0.25, None)])
 
     def test_no_data_is_no_rows_never_a_guess(self):
-        self.assertEqual(opencost_allocation("http://o", "a", date(2026, 10, 1), query=lambda *_: {"data": [{}]}), [])
-        self.assertEqual(opencost_allocation("http://o", "a", date(2026, 10, 1), query=lambda *_: {"data": None}), [])
+        self.assertEqual(allocation_shares("http://p", date(2026, 10, 1), {"a"}, query=self.answers([], [])), [])
+        no_total = self.answers([], [({"cb_cell": "a", "service": "api-gateway"}, "1")])
+        self.assertEqual(allocation_shares("http://p", date(2026, 10, 1), {"a"}, query=no_total), [])
+
+    def test_an_unknown_cell_is_left_out(self):
+        query = self.answers([({"cb_cell": "x"}, "4")], [({"cb_cell": "x", "service": "api-gateway"}, "1")])
+        self.assertEqual(allocation_shares("http://p", date(2026, 10, 1), {"a"}, query=query), [])
 
 
 if __name__ == "__main__":

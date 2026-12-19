@@ -24,12 +24,14 @@
         targetNamespace: argocd
         createNamespace: true
         valuesContent: |
-          # 2 GiB VM: no SSO (dex) or notifications yet; the UI is reached by port-forward over
+          # 2 GiB VM: no SSO (dex); the UI is reached by port-forward over
           # SSM / IAP, never exposed.
           dex:
             enabled: false
           notifications:
-            enabled: false
+      {{ lookup('ansible.builtin.template', argocd_autodeploy_notifications_template, variable_start_string='${', variable_end_string='}',
+                template_vars={'cell': cb_cell, 'ring': cb_ring, 'dispatch_url': argocd_autodeploy_dispatch_url, 'repo': argocd_autodeploy_repo})
+                | indent(6, first=true) }}
           configs:
             params:
               server.insecure: true

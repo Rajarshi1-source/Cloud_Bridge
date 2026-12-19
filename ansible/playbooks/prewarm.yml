@@ -1,0 +1,20 @@
+---
+# Pre-warm alone, to rehearse it before an evacuation:
+#   ansible-playbook playbooks/prewarm.yml -e to_cell=gcp
+# Its minReplicas stay until failback.yml, or a reset by hand, lowers them.
+- name: Pre-warm the target cell to evacuation capacity
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/traffic.yml
+  vars:
+    to_cell: gcp
+    cell_kubectl: "{{ kubectl_overrides[to_id] | default(cells_file[cb_env].cells[to_id].kubectl) }}"
+  tasks:
+    - name: Pre-warm
+      ansible.builtin.include_tasks: tasks/prewarm.yml
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "{{ to_id }} pre-warmed in {{ prewarm_seconds }} s: {{ prewarm_targets }}"

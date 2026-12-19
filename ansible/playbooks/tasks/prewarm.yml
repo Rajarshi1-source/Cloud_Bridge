@@ -1,0 +1,40 @@
+---
+# Raises the target cell to evacuation capacity and waits until the pods can serve. Needs to_id and cell_kubectl.
+- name: Note when pre-warm began
+  ansible.builtin.set_fact:
+    prewarm_began: "{{ now(utc=true).timestamp() | int }}"
+
+- name: Fetch evacuation replica targets for the target cell
+  ansible.builtin.uri:
+    url: "{{ cp_api }}/capacity/{{ to_id }}/evacuation-plan"
+    headers: "{{ cp_headers }}"
+    return_content: true
+  register: prewarm_plan
+  when: prewarm_services is not defined
+
+- name: Keep the targets
+  ansible.builtin.set_fact:
+    prewarm_targets: "{{ prewarm_services | default(prewarm_plan.json.services) }}"
+
+- name: Raise HPA minReplicas
+  ansible.builtin.include_tasks: set_hpa_mins.yml
+  vars:
+    set_hpa_kubectl: "{{ cell_kubectl }}"
+    set_hpa_services: "{{ prewarm_targets }}"
+
+- name: Wait until each Rollout has its replicas available
+  ansible.builtin.command:
+    argv: "{{ cell_kubectl + ['-n', 'cb-app', 'get', 'rollout', item.service, '-o', 'jsonpath={.status.availableReplicas}'] }}"
+  register: prewarm_available
+  until: (prewarm_available.stdout | default('0', true) | int) >= (item.min_replicas | int)
+  retries: 40
+  delay: 15
+  changed_when: false
+  loop: "{{ prewarm_targets }}"
+  loop_control:
+    label: "{{ item.service }}"
+
+- name: Note how long pre-warm took
+  ansible.builtin.set_fact:
+    prewarm_seconds: "{{ (now(utc=true).timestamp() | int) - (prewarm_began | int) }}"
+    prewarmed: true

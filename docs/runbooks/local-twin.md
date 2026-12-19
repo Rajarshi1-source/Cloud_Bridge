@@ -67,6 +67,11 @@ bash tools/dev/twin.sh outage aws
 | `outage aws\|gcp` | Pauses the whole cell (every container freezes, as in a cloud outage), measures how long until 10 of 10 requests reach the other cell, then restores it and measures the return. |
 | `parity` | Week 6: real drift in `cb-aws-local`, one check at a time (chart version, image digest, CPU request, env var, HPA max, NetworkPolicy, Flyway row), with Argo CD and Rollouts stopped on it. Each must fail exactly its own check and then be restored. A frozen `cb-gcp-local` must read as unknown, score 0. Stores snapshots, so the failures show on the dashboard. About 4 minutes. |
 | `cost` | Week 6: the ledger on made-up FOCUS files in a scratch database it drops afterwards: idempotent re-ingest, a restated file, credits, unallocated cost and unit costs worked by hand. Then that the real ledger is still empty, the volume query against real series, and the `cp.<domain>` path through Access. About 1 minute. |
+| `drill aws\|gcp` | Week 7: the real `drill.yml` from a container outside the cells, through Access, with traffic. Shift, 10-minute hold, failback, and a report in `docs/drills/`. About 35 minutes. `CB_DRILL_HOLD_MINUTES` and `CB_DRILL_STEP_WAIT` shorten a rehearsal. |
+| `drill-checks [NAME…]` | Every way a drill stops: `refusals`, `gate_aborts` (compensates), `break_glass`, `prewarm`, `blind_gate`. About 30 minutes for all. |
+| `canary` | A good release is promoted, a broken one is stopped, and the ring gate passes, holds and refuses on real numbers. About 30 minutes. |
+| `notify` | A sync on each cell reaches the GitHub stand-in as `repository_dispatch`, once per revision. |
+| `screenshots` | Writes the README's images to `docs/images/` from what the twin has recorded. |
 | `status` | Argo CD apps, pods and origin health per cell. |
 | `kubectl aws\|gcp ARGS…` | The cell's bundled kubectl. |
 | `down` / `purge` | Stop, keeping data and certificates / delete volumes and `~/.cache/cloudbridge-twin`. |
@@ -168,7 +173,32 @@ Week 6 (3 Nov 2026), dashboard at `http://127.0.0.1:3001`, API at `http://127.0.
 | `cost`, sample files | Re-ingest changed nothing; a restated file replaced its rows; order-service 5.0000 then 5.5000 per 1,000, api-gateway 0.5000, all as worked by hand; a credit of -100 stayed out; unallocated 5 and shared-with-no-share 7 were shown |
 | `cost`, the real ledger | Empty: `GET /cost` has no unit costs, `/metrics` no billing gauge, and `CostDataStale` fires |
 
+Week 7 (3 Nov to 19 Dec 2026), service images from the working tree:
+
+| Run | Result |
+|---|---|
+| `drill aws`, default settings | Completed: 50/50, 25/75 and 0/100 in 469 s, held 10 minutes, back in 308 s. Burn 0.00 and p95 at most 47 ms at every gate. The client sent 7,449 requests at 5 a second: 0 failed, p95 44 ms, slowest 1,475 ms ([report](../drills/2026-12-19-aws-to-gcp-twin.md)) |
+| `drill aws`, on a starved machine | Aborted at 50/50 with burn 92 and p95 8.1 s, then rolled back to 70/30 ([report](../drills/2026-11-04-aws-to-gcp-twin.md)) |
+| `drill-checks`, refusals | An undersized target, a cell never measured and a cell with nothing to evacuate: each refused, with no weight change |
+| `drill-checks`, gate | The receiving gateway was cut off from inventory-service while passing its health check. Burn 155 at 50/50: aborted, and the edge returned to 70/30 |
+| `drill-checks`, blind gate | No requests to read: aborted and compensated |
+| `drill-checks`, break-glass | The same saga through a Cloudflare API stand-in: 5 changes recorded as `break_glass`, each naming the drill |
+| `drill-checks`, pre-warm | inventory-service from 1 to 2 replicas, Ready in 49 s |
+| `canary`, good release | Promoted after 10.6 minutes at 10%, 50% and 100%, with the analysis successful |
+| `canary`, broken release | order-service with a wrong INVENTORY_URL: the canary pod's own error rate failed it 86 s into the first pause, and stable never changed. 7 of 7,140 requests failed, all orders, all 503 |
+| `canary`, ring gate | Passed on real numbers with lenient limits, held past a latency limit, and held for a cell with no data |
+| `check` and `parity`, rerun after the week's changes | Passed: 140/60 split, seven injected differences each caught, 1.000 once restored |
+| `notify` | 8 deliveries, one per Application and revision, from both cells with their ring. The controller uses 27 to 43 MiB |
+| OpenCost, switched on | Allocation shares for both cells: about 0.107 of a cell's CPU and 0.131 to 0.148 of its memory per service |
+
 ## What the twin found (and what to expect)
+
+- **Four full drills rolled back before one completed (Week 7).** Each compensated correctly, and none was the saga's fault. The machine froze for 90 s or more: Windows had under 1.4 GiB free, and its log shows the PC entering standby. Keep it awake, and close what you can, before a drill.
+- **A twin idle for a week refuses to drill (Week 7).** The capacity check needs a peak from the last 7 days and finds none. `drill` now waits for its own traffic to make one.
+- **Prometheus doesn't come back after WSL is stopped.** It exits cleanly on the signal, so Docker doesn't restart it: run `docker start cb-twin-twin-prometheus-1`, or `up`.
+- **OpenCost and a canary don't fit together (Week 7).** The kernel killed JVMs at the cell's 3 GiB limit. OpenCost is now off in `cb-*-local`.
+- **Switching an add-on off left its pod running (Week 7).** The child Application had no resources finalizer, so deleting it orphaned what it had installed. OpenCost's now has one, checked by switching it on and off on both cells.
+- **A canary pod got no requests (Week 7).** The JDK's HTTP client keeps idle connections for 30 s, so callers stayed on the stable pod. Callers now set `jdk.httpclient.keepalive.timeout=1`.
 
 - **`iac-check.sh policy` failed now and then with the twin up, and it wasn't memory pressure as first guessed (Week 6).** Directory reads on `/mnt/d` fail with `readdirent: cannot allocate memory` while the twin runs, with over 1.4 GiB still available and no OOM kill. 25 runs each: `/mnt/d` with the twin up failed 8 times at 8 workers and once at 1 worker; a Docker volume with the twin up, and either path with it down, never failed. Why WSL's mount does this is inference (fragmentation), not proven. Every `iac-check.sh` step now reads a snapshot of the tree in a Docker volume: 12 of 12 with the twin up, and a planted unused variable is still caught. A tree walker can quietly pass on part of a tree here, so anything else that walks `/mnt/d` is suspect; `git add -A` in `publish` could miss an untracked file, though tracked ones are safe.
 - **Prometheus and Grafana kept their old config after an `up` (Week 6).** The files are mounted, so a changed scrape job never loaded, and the staleness alerts look the same either way. `up` and `sync` now reload both, and `observe` fails if the API isn't being scraped.

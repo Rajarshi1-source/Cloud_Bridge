@@ -15,6 +15,8 @@ addons:
     chartVersion: 2.14.0        # External Secrets v2.14.0; installed only where externalSecrets.enabled
   awsLoadBalancerController:
     chartVersion: 3.6.1         # v3.6.1; installed only where ingress.className is alb
+  opencost:
+    chartVersion: 2.5.33        # OpenCost v1.121.3; installed only where opencost.enabled
 
 ingress:
   className: ""
@@ -27,6 +29,15 @@ analysis:
   prometheusAddress: ""
   maxErrorRate: "0.01"
   maxP95Seconds: "0.3"
+
+# Each service's share of the cell's CPU and memory, which is what node cost gets divided by. OpenCost has to
+# query a Prometheus, so prometheusUrl is the same central one as the analysis's. The agent pushes the shares out.
+opencost:
+  enabled: false
+  prometheusUrl: ""
+  resources:
+    requests: { cpu: 10m, memory: 96Mi }
+    limits: { memory: 256Mi }
 
 # Prometheus agent: pushes to https://metrics.<domain> through Cloudflare Access. Off until the cell has
 # a metrics-writer Secret and the central receiver exists: without them it would only fill its WAL.

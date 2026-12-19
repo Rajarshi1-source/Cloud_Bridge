@@ -66,3 +66,27 @@ jobs:
       mode: apply
       env: traffic-prod
     secrets: inherit
+
+  # The allocator divides stock by the last recorded weights, so a change nobody records leaves the cells with the
+  # old shares. Off until the control plane exists (CB_CP_URL unset).
+  record-weights:
+    needs: traffic
+    if: always() && needs.traffic.result == 'success' && vars.CB_CP_URL != ''   # always(): a skipped foundation would skip this too
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Record the weights just applied
+        env:
+          CB_CP_URL: ${{ vars.CB_CP_URL }}
+          CB_CP_TOKEN: ${{ secrets.CB_CP_TOKEN }}
+          CB_CP_ACCESS_ID: ${{ secrets.CB_CP_ACCESS_ID }}
+          CB_CP_ACCESS_SECRET: ${{ secrets.CB_CP_ACCESS_SECRET }}
+          COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
+        run: |
+          jq -c --arg url "$COMMIT_URL" '{weights, source: "manual", pr_url: $url}' infra/live/global/30-traffic/terraform.tfvars.json \
+            | curl -fsS -m 30 --retry 3 -H "Content-Type: application/json" -H "Authorization: Bearer $CB_CP_TOKEN" \
+                -H "CF-Access-Client-Id: $CB_CP_ACCESS_ID" -H "CF-Access-Client-Secret: $CB_CP_ACCESS_SECRET" \
+                --data-binary @- "$CB_CP_URL/traffic-changes"

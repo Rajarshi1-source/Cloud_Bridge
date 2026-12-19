@@ -16,10 +16,11 @@ from typing import Any, Literal
 
 import httpx
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from . import capacity as cap
+from . import drills as drill_math
 from . import queries
 
 TOKEN = os.environ.get("CB_CP_TOKEN")
@@ -30,6 +31,10 @@ REPO = pathlib.Path(os.environ.get("CB_REPO_DIR", "/repo"))
 PROM = os.environ.get("CB_PROM_URL", "http://prometheus:9090")
 DEFAULT_ENV = os.environ.get("CB_ENV", "prod")
 CELL_RE = re.compile(r"^cb-(aws|gcp)-[a-z0-9-]+$")  # goes into a path and a PromQL selector
+# The twin's own k6 runs would otherwise stand as its peak for a week: it shortens this. Nothing else should.
+PEAK_WINDOW = os.environ.get("CB_CAPACITY_PEAK_WINDOW", "7d")
+if not re.fullmatch(r"\d+[hd]", PEAK_WINDOW):
+    raise RuntimeError("CB_CAPACITY_PEAK_WINDOW must look like 7d or 6h")
 
 app = FastAPI(title="CloudBridge control plane")
 
@@ -78,7 +83,7 @@ def capacity_of(conn, cell: str) -> tuple[dict, dict]:
             running = prom(f'count(up{{job="apps",service="{service}",cb_cell="{cell}"}} == 1)')
             if running:
                 current[service] = int(float(running[0]["value"][1]))
-        peak = prom(f'max_over_time(sum(cb:requests:rate5m{{service="api-gateway",cb_env="{env}"}})[7d:5m])')
+        peak = prom(f'max_over_time(sum(cb:requests:rate5m{{service="api-gateway",cb_env="{env}"}})[{PEAK_WINDOW}:5m])')
         peak_rps = float(peak[0]["value"][1]) if peak else None
         maxima = {service: cap.hpa_max(REPO, cell, service) for service in cap.SERVICES}
         return cap.summary(cell, measured, cap.per_service(measured, maxima, current), peak_rps), measured
@@ -100,6 +105,28 @@ def evacuation_plan(cell: str, headroom: float = 1.2, conn=Depends(db)) -> dict[
     return cap.evacuation_plan(capacity_of(conn, cell)[0], headroom)
 
 
+@app.get("/capacity/{cell}/chart-replicas", dependencies=[Depends(auth)])
+def chart_replicas(cell: str, conn=Depends(db)) -> dict[str, Any]:
+    """What failback resets pre-warmed HPAs to: Git's numbers, so a failback needs no traffic history."""
+    env_of(conn, cell)
+    try:
+        return {"services": [{"service": s, "min_replicas": cap.hpa_min(REPO, cell, s)} for s in cap.SERVICES]}
+    except cap.NotMeasured as refused:
+        raise HTTPException(409, str(refused)) from refused
+
+
+@app.get("/evacuation-proposal", dependencies=[Depends(auth)])
+def evacuation_proposal(from_cell: str = Query(alias="from"), to_cell: str = Query(alias="to"), conn=Depends(db)) -> dict[str, Any]:
+    """What a human approves on the prod path: never acts. An unmeasured target is a 409, not a proposal."""
+    if env_of(conn, from_cell) != env_of(conn, to_cell) or from_cell == to_cell:
+        raise HTTPException(422, "a proposal moves traffic between two different cells of one environment")
+    summary = capacity_of(conn, to_cell)[0]
+    return {"from": from_cell, "to": to_cell, "as_of": now(),
+            "proposed_weights": {drill_math.cloud_of(from_cell): 0, drill_math.cloud_of(to_cell): 100},
+            "capacity_ratio": summary["capacity_ratio"],
+            "capacity_ratio_at_current_replicas": summary["capacity_ratio_at_current_replicas"]}
+
+
 # ---------- drills ----------
 class DrillIn(BaseModel):
     from_cell: str
@@ -116,7 +143,12 @@ class StepIn(BaseModel):
 
 
 class DrillPatch(BaseModel):
-    outcome: Literal["aborted", "rolled_back", "completed"]
+    outcome: Literal["aborted", "rolled_back", "completed"] | None = None
+    capacity_ratio: float | None = None
+    capacity_ratio_after_prewarm: float | None = None
+    prewarm_seconds: int | None = Field(default=None, ge=0)
+    failback_seconds: int | None = Field(default=None, ge=0)
+    shift_started: bool = False
 
 
 def configured_weights() -> dict[str, int]:
@@ -150,31 +182,96 @@ def add_step(drill_id: uuid.UUID, step: StepIn, conn=Depends(db)) -> dict[str, s
     return {"status": "recorded"}
 
 
+def gateway_counts(env: str, started: datetime | None) -> tuple[int | None, int | None]:
+    """Gateway requests and 5xx since the shift began. No requests series at all is unknown, never 0 errors;
+    with requests, no 5xx series does mean 0, because the series only exists once one has happened."""
+    if started is None:
+        return None, None
+    window = max(60, int((now() - started).total_seconds()))
+    selector = f'service="api-gateway",cb_env="{env}",uri!~"/actuator.*|/healthz.*|/admin.*"'
+    try:
+        total = prom(f"sum(increase(http_server_requests_seconds_count{{{selector}}}[{window}s]))")
+        errors = prom(f'sum(increase(http_server_requests_seconds_count{{{selector},status=~"5.."}}[{window}s]))')
+    except PrometheusDown:
+        return None, None
+    if not total:
+        return None, None
+    return round(float(total[0]["value"][1])), round(float(errors[0]["value"][1])) if errors else 0
+
+
+def finish_drill(conn, drill_id: uuid.UUID, outcome: str) -> dict[str, Any]:
+    env, started = conn.execute("SELECT env, shift_started_at FROM drills WHERE id = %s", (drill_id,)).fetchone()
+    steps = queries.rows(conn, "SELECT seq, at, burn_rate::float AS burn_rate, decision FROM drill_steps WHERE drill_id = %s ORDER BY seq", drill_id)
+    shift = drill_math.shift_seconds(started, steps)
+    burns = [s["burn_rate"] for s in steps if s["burn_rate"] is not None]
+    requests, errors = gateway_counts(env, started)
+    conn.execute("""UPDATE drills SET outcome = %s, finished_at = now(), shift_seconds = %s, burn_rate_max = %s,
+                      requests_during = %s, errors_during = %s WHERE id = %s""",
+                 (outcome, shift, max(burns) if burns else None, requests, errors, drill_id))
+    return {"id": str(drill_id), "outcome": outcome, "shift_seconds": shift, "burn_rate_max": max(burns) if burns else None,
+            "requests_during": requests, "errors_during": errors}
+
+
 @app.patch("/drills/{drill_id}", dependencies=[Depends(auth)])
-def patch_drill(drill_id: uuid.UUID, patch: DrillPatch, conn=Depends(db)) -> dict[str, str]:
+def patch_drill(drill_id: uuid.UUID, patch: DrillPatch, conn=Depends(db)) -> dict[str, Any]:
     drill_exists(conn, drill_id)
-    conn.execute("UPDATE drills SET outcome = %s, finished_at = now() WHERE id = %s", (patch.outcome, drill_id))
-    return {"status": "ok"}
+    conn.execute("""UPDATE drills SET capacity_ratio = COALESCE(%s, capacity_ratio),
+                      capacity_ratio_after_prewarm = COALESCE(%s, capacity_ratio_after_prewarm),
+                      prewarm_seconds = COALESCE(%s, prewarm_seconds), failback_seconds = COALESCE(%s, failback_seconds),
+                      shift_started_at = CASE WHEN %s THEN COALESCE(shift_started_at, now()) ELSE shift_started_at END
+                    WHERE id = %s""",
+                 (patch.capacity_ratio, patch.capacity_ratio_after_prewarm, patch.prewarm_seconds, patch.failback_seconds,
+                  patch.shift_started, drill_id))
+    return finish_drill(conn, drill_id, patch.outcome) if patch.outcome else {"status": "ok"}
 
 
 @app.post("/drills/{drill_id}/complete", dependencies=[Depends(auth)])
 def complete_drill(drill_id: uuid.UUID, conn=Depends(db)) -> dict[str, Any]:
     drill_exists(conn, drill_id)
-    steps = conn.execute("SELECT at, burn_rate FROM drill_steps WHERE drill_id = %s ORDER BY seq", (drill_id,)).fetchall()
-    # Fewer than two steps measured no shift, which is not a shift of zero seconds.
-    shift = int((steps[-1][0] - steps[0][0]).total_seconds()) if len(steps) > 1 else None
-    burns = [float(s[1]) for s in steps if s[1] is not None]
-    conn.execute("UPDATE drills SET outcome = 'completed', finished_at = now(), shift_seconds = %s, burn_rate_max = %s WHERE id = %s",
-                 (shift, max(burns) if burns else None, drill_id))
-    return {"id": str(drill_id), "shift_seconds": shift, "burn_rate_max": max(burns) if burns else None}
+    return finish_drill(conn, drill_id, "completed")
 
 
 @app.get("/drills/{drill_id}/original-weights", dependencies=[Depends(auth)])
 def original_weights(drill_id: uuid.UUID, conn=Depends(db)) -> dict[str, Any]:
-    row = conn.execute("SELECT original_weights FROM drills WHERE id = %s", (drill_id,)).fetchone()
+    row = conn.execute("SELECT original_weights, from_cell, to_cell FROM drills WHERE id = %s", (drill_id,)).fetchone()
     if row is None:
         raise HTTPException(404, "no such drill")
-    return {"weights": row[0]}
+    return {"weights": row[0], "halfway": drill_math.halfway(row[0], row[1], row[2])}
+
+
+def drill_detail(conn, drill_id: uuid.UUID | None) -> tuple[dict, list[dict]]:
+    found = queries.rows(conn, "SELECT * FROM drills WHERE id = %s", drill_id) if drill_id else \
+        queries.rows(conn, "SELECT * FROM drills WHERE outcome <> 'running' ORDER BY started_at DESC LIMIT 1")
+    if not found:
+        raise HTTPException(404, "no such drill")
+    return found[0], queries.rows(conn, "SELECT seq, weights, burn_rate, p95_ms, decision, at FROM drill_steps WHERE drill_id = %s ORDER BY seq", found[0]["id"])
+
+
+@app.get("/drills", dependencies=[Depends(auth)])
+def list_drills(env: str = DEFAULT_ENV, conn=Depends(db)) -> dict[str, Any]:
+    return {"as_of": now(), "env": env, "drills": queries.rows(conn, """
+        SELECT id, from_cell, to_cell, mode, outcome, capacity_ratio::float AS capacity_ratio, shift_seconds, failback_seconds,
+               burn_rate_max::float AS burn_rate_max, requests_during, errors_during, started_at, finished_at
+        FROM drills WHERE env = %s ORDER BY started_at DESC LIMIT 50""", env)}
+
+
+@app.get("/drills/latest/report.md", dependencies=[Depends(auth)])
+def latest_report(conn=Depends(db)) -> Response:
+    return Response(drill_math.report(*drill_detail(conn, None)), media_type="text/markdown; charset=utf-8")
+
+
+@app.get("/drills/{drill_id}/report.md", dependencies=[Depends(auth)])
+def drill_report(drill_id: uuid.UUID, conn=Depends(db)) -> Response:
+    return Response(drill_math.report(*drill_detail(conn, drill_id)), media_type="text/markdown; charset=utf-8")
+
+
+@app.get("/drills/{drill_id}", dependencies=[Depends(auth)])
+def get_drill(drill_id: uuid.UUID, conn=Depends(db)) -> dict[str, Any]:
+    drill, steps = drill_detail(conn, drill_id)
+    numeric = ("capacity_ratio", "capacity_ratio_after_prewarm", "burn_rate_max")
+    return {"as_of": now(), "drill": {**drill, **{k: None if drill[k] is None else float(drill[k]) for k in numeric}},
+            "steps": [{**s, "burn_rate": None if s["burn_rate"] is None else float(s["burn_rate"]),
+                       "p95_ms": None if s["p95_ms"] is None else float(s["p95_ms"])} for s in steps]}
 
 
 # ---------- traffic changes ----------
@@ -193,6 +290,12 @@ def traffic_change(change: TrafficIn, conn=Depends(db)) -> dict[str, str]:
     except psycopg.errors.RaiseException as refused:  # the trigger enforces sum = 100 and the warm floor
         raise HTTPException(422, str(refused).splitlines()[0]) from refused
     return {"id": str(row[0])}
+
+
+@app.get("/traffic-changes", dependencies=[Depends(auth)])
+def traffic_changes(limit: int = Query(default=50, ge=1, le=500), conn=Depends(db)) -> dict[str, Any]:
+    return {"as_of": now(), "changes": queries.rows(conn, """SELECT id, weights, source, pr_url, drill_id, applied_at
+                                                             FROM traffic_changes ORDER BY applied_at DESC LIMIT %s""", limit)}
 
 
 # ---------- parity ----------

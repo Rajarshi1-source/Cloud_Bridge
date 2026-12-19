@@ -65,6 +65,27 @@ scrape_configs:
       - source_labels: [__name__]
         action: keep
         regex: rollout_info|analysis_run_info
+{{- if .Values.opencost.enabled }}
+
+  # Allocation shares, for the cost ledger: outbound with the rest, so nothing has to reach into the cell.
+  - job_name: opencost
+    kubernetes_sd_configs:
+      - role: pod
+        namespaces:
+          names: [{{ .Values.network.monitoringNamespace }}]
+    relabel_configs:
+      - source_labels: [__meta_kubernetes_pod_label_app_kubernetes_io_name]
+        action: keep
+        regex: opencost
+      - source_labels: [__address__]
+        regex: ([^:]+)(?::\d+)?
+        replacement: $1:9003
+        target_label: __address__
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        action: keep
+        regex: container_cpu_allocation|container_memory_allocation_bytes
+{{- end }}
 
 remote_write:
   - url: {{ printf "https://metrics.%s%s/api/v1/write" .Values.domain $port | quote }}

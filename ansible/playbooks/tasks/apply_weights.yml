@@ -1,0 +1,60 @@
+---
+# Applies apply_weights_to through the configured backend, and records it. The tfvars file stays as it is:
+# only a real evacuation's PR changes Git, so compensation always has the reviewed weights to go back to.
+- name: Apply weights (Terraform)
+  community.general.terraform:
+    project_path: "{{ traffic_stack }}"
+    state: present
+    complex_vars: true
+    variables:
+      weights: "{{ apply_weights_to }}"
+  when: traffic_backend == 'terraform'
+
+- name: Apply weights (break-glass API)
+  ansible.builtin.command:
+    argv:
+      - python3
+      - "{{ repo_root }}/tools/cf_break_glass.py"
+      - --weights
+      - "aws={{ apply_weights_to.aws }},gcp={{ apply_weights_to.gcp }}"
+      - --reason
+      - "{{ apply_weights_reason }}"
+      - --drill-id
+      - "{{ drill_id }}"
+  when: traffic_backend == 'break_glass'
+  changed_when: true
+
+- name: Apply weights (the twin's edge)
+  ansible.builtin.command:
+    argv:
+      - python3
+      - -I
+      - "{{ repo_root }}/tools/dev/twin/edge_config.py"
+      - "{{ repo_root }}"
+      - "{{ twin_edge_file }}"
+      - --weights
+      - "aws={{ apply_weights_to.aws }},gcp={{ apply_weights_to.gcp }}"
+  when: traffic_backend == 'twin'
+  changed_when: true
+
+# The script records its own change. A control plane that can't answer must not stop traffic moving, or stop a
+# compensation: the task warns and the drill goes on, and the audit gap is in this run's log.
+- name: Record the change
+  ansible.builtin.uri:
+    url: "{{ cp_api }}/traffic-changes"
+    method: POST
+    headers: "{{ cp_headers }}"
+    body_format: json
+    body:
+      weights: "{{ apply_weights_to }}"
+      source: "{{ apply_weights_source }}"
+      drill_id: "{{ drill_id }}"
+    status_code: 201
+  register: apply_weights_recorded
+  failed_when: false
+  when: traffic_backend != 'break_glass'
+
+- name: Say so when the change is not recorded
+  ansible.builtin.debug:
+    msg: "WARNING: traffic change {{ apply_weights_to }} not recorded: {{ apply_weights_recorded.msg | default('') }}"
+  when: traffic_backend != 'break_glass' and apply_weights_recorded.status | default(0) != 201

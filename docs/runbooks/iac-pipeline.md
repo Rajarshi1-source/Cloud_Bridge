@@ -16,6 +16,7 @@ Left out on purpose:
 - `*-dev`: ephemeral, run by `ephemeral-up.yml` and the TTL reaper.
 - `global/00-ci-identity`: creates the identities the pipeline would need, so a person applies it.
 - `global/20-origin-tls`: its state holds a private key, and the plan identity is refused access to it.
+- `global/40-control-plane`: its state holds the tunnel token and the Access secrets, so a person applies it (below).
 
 ## Switching it on
 
@@ -52,6 +53,41 @@ Left out on purpose:
    | `gcp-budget` | variable `GCP_APPLY_SA` (output `apply_identities`) |
    | `traffic-prod` | variable `GCP_APPLY_SA`, secret `CLOUDFLARE_API_TOKEN` |
 
+## Switching on the control plane, drills and the ring
+
+Built in Week 7, and never run on a real account. Each workflow reports "not measured" until its variable is set.
+
+1. Apply `infra/live/global/40-control-plane`, with `TF_VAR_gcp_project_id`, `TF_VAR_account_id`, `TF_VAR_zone_id` and `TF_VAR_dashboard_emails` set. It creates the VM, the tunnel and four Access applications. The VM has no inbound port except SSH through IAP.
+
+   ```bash
+   cd infra/live/global/40-control-plane && terraform init && terraform plan -out=tfplan && terraform apply tfplan
+   ```
+
+2. Configure the VM. The playbook's header lists the environment it reads.
+
+   ```bash
+   cd ansible && ansible-playbook -i inventories/control_plane_gcp.yml playbooks/control_plane.yml
+   ```
+
+3. Set the workflows' variables and secrets:
+
+   | Name | Kind | Value |
+   |---|---|---|
+   | `CB_DRILL_ENV` | variable | the cells' environment, such as `budget` |
+   | `CB_CP_URL`, `CB_PROM_URL` | variable | outputs `cp_api_url` and `prom_url` |
+   | `CLOUDFLARE_LB_ID`, `CLOUDFLARE_POOL_IDS` | variable | from `30-traffic`; the pools as `{"aws":"...","gcp":"..."}`, for break-glass |
+   | `CB_CP_TOKEN` | secret | the API's token, in the VM's `secrets/api_token` |
+   | `CB_CP_ACCESS_ID`, `CB_CP_ACCESS_SECRET` | secret | Secret Manager, `cb-cp-cp-client` |
+   | `CB_PROM_ACCESS_ID`, `CB_PROM_ACCESS_SECRET` | secret | Secret Manager, `cb-cp-prom-reader` |
+   | `CLOUDFLARE_API_TOKEN` | secret | in `traffic-dev` and `traffic-prod`: Load Balancing on one zone |
+   | `CB_BOT_TOKEN` | secret | optional: without it, checks don't start by themselves on the PRs these workflows open |
+
+4. Create the environments `traffic-dev` (scheduled drills, no reviewers, or the Sunday run waits forever) and `traffic-prod` (real evacuations, **with** reviewers).
+5. Turn each one on when its part is ready: `CB_DRILL_ENABLED`, `CB_RING_PROMOTE_ENABLED` and `CB_PARITY_ENABLED`, all `true`.
+6. Give the cells `CB_ARGO_DISPATCH_TOKEN`, a fine-grained token with Contents write on this repository only, and configure them again. Argo CD then reports each finished sync, which starts a parity run and, for the canary ring, the soak.
+
+Still to do with the first real cell: **parity can't reach it yet.** `parity.yml` needs a cloud login and a kubeconfig. Until then, turning it on reports every check as unknown and fails.
+
 ## What a PR shows
 
 One sticky comment, updated in place, with a row per affected stack: change counts, cost delta and the
@@ -79,7 +115,7 @@ one issue per stack, labelled `drift`, listing the changed resource addresses bu
 
 ## Not yet proven
 
-None of this has run against a real cloud:
+None of this has run against a real cloud (the drill, ring and control-plane parts included):
 
 - the OIDC and Workload Identity trust conditions
 - the apply identities' permissions, which may turn out too narrow on the first real apply

@@ -125,3 +125,45 @@ spec:
     namespace: traefik
   {{- include "platform-addons.appSync" . | nindent 2 }}
 {{- end }}
+{{- if .Values.opencost.enabled }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: opencost
+  namespace: {{ .Values.argocdNamespace }}
+  labels: { cb-cell: {{ .Values.cell }} }
+  # Optional, so turning it off has to remove it. Without this, only the Application goes and its pod stays, unowned.
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: default
+  source:
+    repoURL: https://opencost.github.io/opencost-helm-chart
+    chart: opencost
+    targetRevision: {{ .Values.addons.opencost.chartVersion | quote }}
+    helm:
+      valuesObject:
+        opencost:
+          exporter:
+            defaultClusterId: {{ .Values.cell | quote }}
+            resources: {{ toJson .Values.opencost.resources }}
+            securityContext:
+              allowPrivilegeEscalation: false
+              capabilities: { drop: [ALL] }
+          prometheus:
+            internal: { enabled: false }
+            external:
+              enabled: true
+              url: {{ required "opencost.prometheusUrl is set by the cell values" .Values.opencost.prometheusUrl | quote }}
+          ui: { enabled: false }
+          metrics:
+            serviceMonitor: { enabled: false }
+        podSecurityContext:
+          runAsNonRoot: true
+          runAsUser: 1001
+          seccompProfile: { type: RuntimeDefault }
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ .Values.network.monitoringNamespace }}
+{{ include "platform-addons.appSync" . | indent 2 }}
+{{- end }}

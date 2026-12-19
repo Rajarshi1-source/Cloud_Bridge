@@ -113,3 +113,25 @@
       {% endif %}
   when: cell_secrets_metrics_client_id | length > 0
   no_log: true
+
+# Always present, so Argo CD's notifications controller starts; with no token GitHub answers 401 and only
+# the post-sync trigger is lost, which the nightly parity run still covers.
+- name: Token Argo CD reports finished syncs to GitHub with
+  ansible.builtin.copy:
+    dest: "{{ cb_k3s_manifests_dir }}/07-argocd-notifications.yaml"
+    mode: "0600"
+    content: |
+      apiVersion: v1
+      kind: Namespace
+      metadata:
+        name: argocd
+      ---
+      apiVersion: v1
+      kind: Secret
+      metadata:
+        name: argocd-notifications-secret
+        namespace: argocd
+      type: Opaque
+      stringData:
+        dispatch-token: {{ cell_secrets_dispatch_token | to_json }}
+  no_log: true

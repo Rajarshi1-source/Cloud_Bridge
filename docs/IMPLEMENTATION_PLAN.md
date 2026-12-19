@@ -467,8 +467,8 @@ The order follows Rev 2 §4.3 and ships first: **a public multi-cloud link by th
 - **Status (3 Nov 2026):** "done when" verified on the local twin and in the offline checks (`tools/dev/twin.sh parity`, `twin.sh cost`, `tools/dev/iac-check.sh parity`; results in `docs/runbooks/local-twin.md`). A chart version changed in one cell fails `iac-checks.yml`'s parity job (score 0.842) and the live check (0.914), and the score shows on the dashboard. No real cell or bill has been read. What changed from the plan above:
   - **Thirteen checks, not twelve.** `k3s.version` joins the contract; `parity/cells.yaml` skips what doesn't apply to an environment, each with its reason. `parity/exceptions.yaml` holds only `ring-window`: a `patch-only` exception is added when a real patch difference exists, with its expiry.
   - **`AwsManagedFacts` and `GcpManagedFacts` have run only on fixtures** (`evals/parity`, unit tests). Only `K3sFacts` has read real cells, and those are the twin's. `parity.yml` reports "not measured" until `CB_PARITY_ENABLED` is set, and how it reaches real cells is added with the first one.
-  - **Not wired.** The Argo CD notification that sends `repository_dispatch` (`argocd-synced`): `parity.yml` accepts it, and no cell sends it yet.
-  - **The ledger has run only on sample files**, in a scratch database. The real AWS export and the BigQuery view have only seen stand-ins. The twin's own ledger stays empty, so panels say "no measurement yet" and `CostDataStale` fires. OpenCost isn't deployed in any cell: its puller is tested on a fixture, and until it runs shared cost has no share to divide by, which the dashboard shows.
+  - **Not wired** (wired in Week 7). The Argo CD notification that sends `repository_dispatch` (`argocd-synced`): `parity.yml` accepts it, and no cell sends it yet.
+  - **The ledger has run only on sample files**, in a scratch database. The real AWS export and the BigQuery view have only seen stand-ins. The twin's own ledger stays empty, so panels say "no measurement yet" and `CostDataStale` fires. OpenCost isn't deployed in any cell (run on the twin in Week 7, see there): its puller is tested on a fixture, and until it runs shared cost has no share to divide by, which the dashboard shows.
   - **The API and the dashboard.** Next.js is at 16.3.8. `GET /drills/latest/report.md` and `/evacuation-proposal` come with their callers in Weeks 7 and 8. Dashboard pages beyond `/`, `/cost` and `/parity` aren't built.
   - **Deferred again (see Week 5).** The control-plane VM, the real deployment of the central stack, API, dashboard and allocator, and the `metrics.<domain>` and `cp.<domain>` Access applications. They aren't in this week's list, and need the accounts.
 
@@ -480,6 +480,19 @@ The order follows Rev 2 §4.3 and ships first: **a public multi-cloud link by th
 - Argo Rollouts canary 10/50/100 with an `AnalysisTemplate`.
 - `tools/bump_ring.py` and `ring-promote.yml` (30-min soak, burn < 1, p95 within 10%).
 - **Done when:** a drill report in `docs/drills/` shows the measured shift time and errors.
+- **Status (19 Dec 2026):** "done when" met on the local twin, not on a cloud: [the report](drills/2026-12-19-aws-to-gcp-twin.md) shows a 469 s shift, a 308 s failback and 0 of 7,449 client requests failed. Other results are in `docs/runbooks/local-twin.md`. What changed from the plan above:
+  - **The gate needs data.** A step whose burn or p95 can't be read aborts, as a bad one does. Nothing to read is not a pass.
+  - **Steps that would raise the source's share are dropped.** From a cell at 30%, the plan's first step of 50 would send it more traffic while it's being evacuated.
+  - **SLIs leave out `/admin`.** The allocator's calls counted as traffic, so a cell with no users looked measurable and healthy.
+  - **The canary is judged on its own pod's errors.** The service-wide rate hid a broken canary behind the stable pod, and Rollouts promoted it. p95 stays service-wide and waits 2 minutes, because a cold JVM's first minute aborted a good release.
+  - **Analysis reads the central Prometheus**, as Week 5 decided. It's on only on the twin: the chart can't send Access headers, so a real cell's canary uses timed pauses until it has a query path.
+  - **The post-sync trigger is wired.** Argo CD's notifications controller sends `argocd-synced` once per revision, which starts `parity.yml` and, for the canary ring, `ring-promote.yml`. Checked against a GitHub stand-in.
+  - **The control-plane VM is built, not deployed.** `global/40-control-plane` (VM, tunnel, four Access applications), the `control_plane` role and `control-plane/deploy/`. Tested with mock providers and Molecule.
+  - **OpenCost is built, and off by default.** Allocation shares were measured on both twin cells. It's off there because a canary doesn't fit beside it in 3 GiB, and off on real cells because it exits without a Prometheus to query.
+  - **Two gates could pass on failure.** `ring-promote.yml` and Week 5's `iac-pr.yml` piped into `tee` without `pipefail`. Found in review and fixed before either ran for real.
+  - **Weights applied by a merge are recorded too.** `iac-apply.yml` posts them to the control plane, because the allocator divides stock by the last recorded change.
+  - **Not wired.** `parity.yml` still can't reach a real cell.
+  - **Never run on a cloud.** Terraform applying weights, the Cloudflare API behind break-glass, the workflows with real identities, and `40-control-plane`. The switch-on list is in [iac-pipeline.md](runbooks/iac-pipeline.md).
 
 ### Week 8: D3 steering, D6 plan-risk, EDA, polish (finops-steering, iac-pipeline, ansible-ops)
 

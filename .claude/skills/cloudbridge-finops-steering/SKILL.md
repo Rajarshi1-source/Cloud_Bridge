@@ -99,6 +99,16 @@ The first runs of this backtest caught three real bugs in a naive recommender �
 
 Infracost estimates the list-price delta of a plan; CloudBridge adds one line to the PR comment translating it to per-request terms at the current weight using measured volumes: "+₹1,900/month on the AWS cell ≈ +₹0.004 per 1k requests at today's 70%". Never rebuild what Infracost already does.
 
+## As built (Week 7, allocation)
+
+Allocation comes from the central Prometheus, not a call into a cell: `collector.pullers.allocation_shares` reads OpenCost's `container_cpu_allocation` and `container_memory_allocation_bytes`, which the agent forwards.
+
+**OpenCost exits fatally without a Prometheus to query** ("Failed to create Prometheus data source"), then CrashLoopBackOff, exporting nothing. A real cell can't send Access headers from its chart, and a query-capable Prometheus doesn't fit 2 GiB, so only `cb-*-local` has run it. It's off there too by default: at 75 to 105 MiB, it left no room for a canary's extra JVM, and the kernel killed JVMs at the cell's 3 GiB. Turn it on in the cell values and run `twin.sh sync` to measure. Real cells report "not measured" until a query path exists.
+
+Its Application carries Argo CD's resources finalizer, because it's the one optional add-on. Without it, switching it off deletes the Application and leaves its pod running, owned by nobody.
+
+The volumes selector excludes `/admin`, so cost per request means users' requests.
+
 ## Interview soundbites
 
 - "Totals measure the traffic split; cost per request measures the cloud."

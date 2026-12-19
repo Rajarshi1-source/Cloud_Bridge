@@ -30,6 +30,7 @@ Built in `.github/workflows/` and `tools/ci/`, switch-on list in `docs/runbooks/
 - **Unconfigured means "not planned":** a stack whose identity isn't set shows that in the comment and fails nothing; a missing Infracost key reads "not measured", never zero.
 - **One-sided warning comes from plan counts, not file paths:** `modules/cell` holds both clouds' code, so a file-based check is wrong.
 - **Plan-risk gate:** Week 8, so its row isn't in the comment yet.
+- **A gate piped into `tee` needs `shell: bash`** (found in Week 7). GitHub's default shell runs without `pipefail`, so `iac-pr.yml` and `ring-promote.yml` would both have reported a failed gate as a pass.
 
 ## Reusable stack workflow (Template Method)
 

@@ -29,22 +29,25 @@ spec:
       app: {{ .Values.service }}
   strategy:
     canary:
+      {{- if .Values.analysis.enabled }}
+      analysis:
+        templates:
+          - templateName: cb-canary-health
+            clusterScope: true
+        startingStep: 1
+        args:
+          - name: service
+            value: {{ .Values.service }}
+          - name: cell
+            value: {{ .Values.cell }}
+          - name: canary-hash
+            valueFrom:
+              podTemplateHashValue: Latest
+      {{- end }}
       steps:
         - setWeight: 10
-        {{- if .Values.analysis.enabled }}
-        - analysis:
-            templates:
-              - templateName: cb-canary-health
-                clusterScope: true
-            args:
-              - name: service
-                value: {{ .Values.service }}
-              - name: cell
-                value: {{ .Values.cell }}
-        {{- else }}
-        # Analysis needs the in-cell Prometheus (Week 5); until then the canary pauses instead.
-        - pause: { duration: 2m }
-        {{- end }}
+        # Analysis needs a Prometheus the cell can query; without one this is only a pause.
+        - pause: { duration: {{ if .Values.analysis.enabled }}5m{{ else }}2m{{ end }} }
         - setWeight: 50
         - pause: { duration: 5m }
         - setWeight: 100

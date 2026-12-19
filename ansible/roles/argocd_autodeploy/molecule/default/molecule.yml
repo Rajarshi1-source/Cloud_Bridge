@@ -20,6 +20,7 @@ provisioner:
         cb_secret_backend: gcp
         cb_k3s_manifests_dir: /var/lib/rancher/k3s/server/manifests
         argocd_autodeploy_appset_template: "${MOLECULE_PROJECT_DIRECTORY}/../../../gitops/bootstrap/applicationset.yaml.tftpl"
+        argocd_autodeploy_notifications_template: "${MOLECULE_PROJECT_DIRECTORY}/../../../gitops/bootstrap/argocd-notifications.yaml.tftpl"
         origin_tls_pair:
           certificate: "-----BEGIN CERTIFICATE-----\nTEST\n-----END CERTIFICATE-----\n"
           private_key: "-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----\n"

@@ -17,4 +17,4 @@ env: {}
 ingress:
   enabled: false
 analysis:
-  enabled: false        # Week 5 turns this on with the in-cell Prometheus
+  enabled: false        # on where the cell's values say so: the query path has to exist first (Week 7)

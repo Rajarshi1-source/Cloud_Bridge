@@ -89,6 +89,12 @@ Dashboard panel "configured vs observed": configured = latest `traffic_changes.w
 | "Add Azure" | New pool in `for_each`, new key in validation, new origin output from the Azure cell |
 | "Why is my split 50/50?" | Check that weights are in `random_steering.pool_weights`, not origin `weight`; check `steering_policy = "random"`; then **verify** with the configured-vs-observed panel (`traffic_changes` vs `cb:split:observed`) — name that panel in the answer rather than suggesting an ad-hoc comparison; every split fix ends with proof, not a claim |
 
+## As built (Week 7, on a stand-in)
+
+`tools/cf_break_glass.py` ran through the whole saga against `tools/dev/twin/cloudflare_standin.py`, recording five `break_glass` changes per drill. Its audit write goes through Access, so it sends `CB_CP_ACCESS_ID` and `CB_CP_ACCESS_SECRET`. Real Cloudflare hasn't seen the request.
+
+`global/40-control-plane` adds the tunnel, DNS records, one Access app and service token per machine caller, and a people policy for the dashboard. Tested with mock providers only.
+
 ## Interview soundbites
 
 - "My first version put 0.7 on the single origin inside each pool — which splits nothing. Pool weights are what steer between clouds."

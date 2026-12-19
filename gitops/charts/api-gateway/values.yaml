@@ -9,7 +9,9 @@ replicas:
 resources:
   requests: { cpu: 200m, memory: 320Mi }
   limits: { cpu: "1", memory: 512Mi }
-javaToolOptions: "-XX:+UseSerialGC -Xss512k"
+# A connection idle for the JDK client's default 30 s stays on one pod, so at low rates a canary pod got almost no
+# requests and its analysis had nothing to read. Idle for a second, it reconnects and the Service balances again.
+javaToolOptions: "-XX:+UseSerialGC -Xss512k -Djdk.httpclient.keepalive.timeout=1"
 # database: /healthz/cell runs SELECT 1 with the owner credentials. The health_reader role exists
 # since Week 4 (Flyway), but nothing sets its password yet.
 database: true
@@ -24,4 +26,4 @@ env:
 ingress:
   enabled: true          # className + annotations come from the cell
 analysis:
-  enabled: false        # Week 5 turns this on with the in-cell Prometheus
+  enabled: false        # on where the cell's values say so: the query path has to exist first (Week 7)

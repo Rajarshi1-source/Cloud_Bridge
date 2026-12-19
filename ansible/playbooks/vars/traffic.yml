@@ -1,0 +1,28 @@
+---
+# Shared by evacuate.yml, failback.yml and prewarm.yml. A GitHub runner sets the environment: it runs
+# outside both clouds, because the escape hatch can't live in the building that's on fire.
+cb_env: "{{ lookup('ansible.builtin.env', 'CB_ENV') | default('budget', true) }}"
+from_id: "cb-{{ from_cell }}-{{ cb_env }}"
+to_id: "cb-{{ to_cell }}-{{ cb_env }}"
+repo_root: "{{ playbook_dir }}/../.."
+traffic_stack: "{{ repo_root }}/infra/live/global/30-traffic"
+
+# terraform: the reviewed path. break_glass: tools/cf_break_glass.py, when the state backend is down.
+# twin: rewrites the local twin's edge.
+traffic_backend: "{{ 'break_glass' if (break_glass | default(false) | bool) else 'terraform' }}"
+twin_edge_file: /twin-edge/lb.yaml
+
+cp_api: "{{ lookup('ansible.builtin.env', 'CB_CP_API') }}"
+prom: "{{ lookup('ansible.builtin.env', 'CB_PROM_URL') }}"
+# Cloudflare Access at the edge and the API's own bearer token, as for every other caller.
+access_headers:
+  CF-Access-Client-Id: "{{ lookup('ansible.builtin.env', 'CF_ACCESS_CLIENT_ID') }}"
+  CF-Access-Client-Secret: "{{ lookup('ansible.builtin.env', 'CF_ACCESS_CLIENT_SECRET') }}"
+cp_access_headers:
+  CF-Access-Client-Id: "{{ lookup('ansible.builtin.env', 'CB_CP_ACCESS_ID') }}"
+  CF-Access-Client-Secret: "{{ lookup('ansible.builtin.env', 'CB_CP_ACCESS_SECRET') }}"
+cp_headers: "{{ cp_access_headers | combine({'Authorization': 'Bearer ' ~ lookup('ansible.builtin.env', 'CB_CP_TOKEN')}) }}"
+
+# How to reach a cell's Kubernetes API: the same line the parity checker uses, unless overridden.
+cells_file: "{{ lookup('ansible.builtin.file', repo_root ~ '/parity/cells.yaml') | from_yaml }}"
+kubectl_overrides: {}

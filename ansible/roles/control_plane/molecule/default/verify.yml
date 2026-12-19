@@ -1,0 +1,41 @@
+---
+- name: Verify
+  hosts: all
+  gather_facts: false
+  vars:
+    control_plane_verify_dir: /opt/cloudbridge-env
+  tasks:
+    - name: Read the API's environment file
+      ansible.builtin.slurp:
+        src: "{{ control_plane_verify_dir }}/api.env"
+      register: control_plane_verify_api
+      no_log: true
+
+    - name: Read how the secrets are protected
+      ansible.builtin.stat:
+        path: "{{ control_plane_verify_dir }}/tunnel.env"
+      register: control_plane_verify_tunnel
+
+    - name: Read the generated password
+      ansible.builtin.slurp:
+        src: "{{ control_plane_verify_dir }}/secrets/cp_writer_password"
+      register: control_plane_verify_password
+      no_log: true
+
+    - name: The API connects as its own role, with the generated password, and the token file is closed to others
+      ansible.builtin.assert:
+        that:
+          - (control_plane_verify_api.content | b64decode) is search('postgresql://cp_writer:' ~ control_plane_verify_secret ~ '@db:5432/controlplane')
+          - control_plane_verify_tunnel.stat.mode == '0640'
+      vars:
+        control_plane_verify_secret: "{{ control_plane_verify_password.content | b64decode | trim }}"
+      no_log: true
+
+    - name: Read the timer
+      ansible.builtin.slurp:
+        src: /etc/systemd/system/cb-collector.timer
+      register: control_plane_verify_timer
+
+    - name: The daily job runs once yesterday has finished
+      ansible.builtin.assert:
+        that: (control_plane_verify_timer.content | b64decode) is search('18:35:00 UTC')
