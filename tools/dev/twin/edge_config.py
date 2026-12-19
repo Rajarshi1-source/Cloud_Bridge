@@ -14,10 +14,13 @@ Cloudflare behaviour it reproduces:
   - admin-<cloud> hosts that go straight to one cell, behind Access (access_standin.py)
   - metrics.<domain>, the central receiver's write path only, behind Access
   - cp.<domain>, the control plane's dashboard and (under /api) its API, behind Access
+  - prom.<domain>, the central Prometheus's query path only, behind Access: what a runner outside
+    both clouds gates a drill or a ring promotion on
 Differences, on purpose: the monitor runs every 10 s instead of 60 s and from one place instead of
 two regions, so drills finish in seconds.
 
-    python3 edge_config.py <repo> <out.yaml>
+    python3 edge_config.py <repo> <out.yaml> [--weights aws=0,gcp=100]
+--weights stands for `terraform apply -var`: an evacuation applies a step without changing the reviewed file.
 Output is JSON, which Traefik's file provider reads as YAML.
 """
 import json
@@ -29,10 +32,10 @@ CELLS = {"aws": "cb-aws-local", "gcp": "cb-gcp-local"}
 FALLBACK = "gcp"  # var.fallback_cell default in 30-traffic/variables.tf
 
 
-def load(repo: Path) -> tuple[str, dict[str, int]]:
+def load(repo: Path, override: dict[str, int] | None = None) -> tuple[str, dict[str, int]]:
     values = (repo / "gitops/global/values.yaml").read_text()
     domain = re.search(r"^domain:\s*(\S+)", values, re.M).group(1)
-    weights = json.loads((repo / "infra/live/global/30-traffic/terraform.tfvars.json").read_text())["weights"]
+    weights = override or json.loads((repo / "infra/live/global/30-traffic/terraform.tfvars.json").read_text())["weights"]
     # The same three rules as variable "weights" in 30-traffic: a file Terraform would reject must
     # not quietly work in the twin.
     if set(weights) != set(CELLS):
@@ -123,6 +126,13 @@ def render(domain: str, weights: dict[str, int]) -> dict:
         "service": "cp-api",
         "tls": {},
     }
+    routers["prom"] = {
+        "rule": f"Host(`prom.{domain}`) && Path(`/api/v1/query`)",
+        "entryPoints": ["websecure"],
+        "middlewares": ["access"],
+        "service": "central-prometheus",
+        "tls": {},
+    }
     services["cp-dashboard"] = {"loadBalancer": {"servers": [{"url": "http://twin-dashboard:3001"}]}}
     services["cp-api"] = {"loadBalancer": {"servers": [{"url": "http://control-plane-api:8010"}]}}
     return {
@@ -146,6 +156,7 @@ def render(domain: str, weights: dict[str, int]) -> dict:
                 {"certFile": "/pki/edge-admin.crt", "keyFile": "/pki/edge-admin.key"},
                 {"certFile": "/pki/edge-metrics.crt", "keyFile": "/pki/edge-metrics.key"},
                 {"certFile": "/pki/edge-cp.crt", "keyFile": "/pki/edge-cp.key"},
+                {"certFile": "/pki/edge-prom.crt", "keyFile": "/pki/edge-prom.key"},
             ],
         },
     }
@@ -153,7 +164,10 @@ def render(domain: str, weights: dict[str, int]) -> dict:
 
 def main() -> None:
     repo, out = Path(sys.argv[1]), Path(sys.argv[2])
-    domain, weights = load(repo)
+    override = None
+    if len(sys.argv) > 4 and sys.argv[3] == "--weights":
+        override = {cell: int(share) for cell, share in (pair.split("=") for pair in sys.argv[4].split(","))}
+    domain, weights = load(repo, override)
     tmp = out.with_suffix(".tmp")
     tmp.write_text(json.dumps(render(domain, weights), indent=2) + "\n")
     tmp.replace(out)  # atomic: Traefik never reads a half-written file

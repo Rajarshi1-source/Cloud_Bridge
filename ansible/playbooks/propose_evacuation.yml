@@ -1,0 +1,36 @@
+---
+# The prod alert path: prepares, never acts. Starts .github/workflows/evacuate.yml, which waits in the
+# traffic-prod environment for a reviewer: that approval is the human decision.
+- name: Propose an evacuation
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/traffic.yml
+  vars:
+    from_cell: aws
+    to_cell: gcp
+  tasks:
+    - name: Ask the control plane for capacity and proposed weights
+      ansible.builtin.uri:
+        url: "{{ cp_api }}/evacuation-proposal?from={{ from_id }}&to={{ to_id }}"
+        headers: "{{ cp_headers }}"
+        return_content: true
+      register: proposal
+
+    - name: Show the reviewer what they would approve
+      ansible.builtin.debug:
+        msg: "{{ proposal.json }}"
+
+    - name: Start the gated workflow
+      ansible.builtin.command:
+        argv:
+          - gh
+          - workflow
+          - run
+          - evacuate.yml
+          - -f
+          - "from_cell={{ from_cell }}"
+          - -f
+          - "reason=proposed at capacity ratio {{ proposal.json.capacity_ratio }}"
+      changed_when: true

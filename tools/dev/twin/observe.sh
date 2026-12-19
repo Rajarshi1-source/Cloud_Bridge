@@ -43,6 +43,13 @@ check_write_path() {
   code=$(curl -sS -m 10 -o /dev/null -w '%{http_code}' --cacert "$TWIN_DIR/pki/ca.crt" --resolve "$METRICS_HOST:$EDGE_PORT:127.0.0.1" "${metrics[@]}" \
     "https://$METRICS_HOST:$EDGE_PORT/api/v1/query?query=up")
   [ "$code" = 404 ] && obs_ok "only the write path is published -> query gets 404" || obs_bad "query through the metrics host -> $code (want 404)"
+  local prom_host="prom.$DOMAIN" reader
+  mapfile -t reader < <(token_headers "$TWIN_DIR/access/prom.env")
+  query_status() { curl -sS -m 10 -o /dev/null -w '%{http_code}' --cacert "$TWIN_DIR/pki/ca.crt" --resolve "$prom_host:$EDGE_PORT:127.0.0.1" "$@"; }
+  code=$(query_status "https://$prom_host:$EDGE_PORT/api/v1/query?query=up"); [ "$code" = 403 ] && obs_ok "query with no token -> 403" || obs_bad "query with no token -> $code (want 403)"
+  code=$(query_status "${metrics[@]}" "https://$prom_host:$EDGE_PORT/api/v1/query?query=up"); [ "$code" = 403 ] && obs_ok "query with the metrics writer's token -> 403" || obs_bad "writer's token -> $code (want 403)"
+  code=$(query_status "${reader[@]}" "https://$prom_host:$EDGE_PORT/api/v1/query?query=up"); [ "$code" = 200 ] && obs_ok "query with the reader's token -> 200" || obs_bad "reader's token -> $code (want 200)"
+  code=$(query_status "${reader[@]}" -X POST "https://$prom_host:$EDGE_PORT/api/v1/write"); [ "$code" = 404 ] && obs_ok "the reader can't write -> 404" || obs_bad "write through the query host -> $code (want 404)"
 }
 
 check_cells_report() {

@@ -1,0 +1,20 @@
+---
+control_plane_repo: https://github.com/Rajarshi1-source/Cloud_Bridge.git
+control_plane_ref: main
+control_plane_dir: /opt/cloudbridge
+control_plane_env_dir: /opt/cloudbridge-env
+control_plane_env: budget
+control_plane_start: true   # the Molecule scenario only checks the files
+
+control_plane_domain: "{{ lookup('ansible.builtin.env', 'CB_DOMAIN') }}"
+control_plane_cells:
+  aws: "https://admin-aws.{{ control_plane_domain }}"
+  gcp: "https://admin-gcp.{{ control_plane_domain }}"
+control_plane_slack_url: "{{ lookup('ansible.builtin.env', 'CB_SLACK_WEBHOOK_URL') }}"
+# global/30-traffic's outputs, as for the cells' Access settings.
+control_plane_allocator_token:
+  client_id: "{{ lookup('ansible.builtin.env', 'CF_ACCESS_ALLOCATOR_ID') }}"
+  client_secret: "{{ lookup('ansible.builtin.env', 'CF_ACCESS_ALLOCATOR_SECRET') }}"
+# global/40-control-plane's tunnel, from GCP's secret manager.
+control_plane_tunnel_token: >-
+  {{ lookup('google.cloud.gcp_secret_manager', key='cb-cp-tunnel', project=lookup('ansible.builtin.env', 'GCP_PROJECT_ID'), auth_kind='application') }}

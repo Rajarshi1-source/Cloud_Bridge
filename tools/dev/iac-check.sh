@@ -18,7 +18,7 @@ PROMETHEUS_IMAGE=prom/prometheus:v3.14.0
 ALERTMANAGER_IMAGE=prom/alertmanager:v0.33.1
 BLACKBOX_IMAGE=prom/blackbox-exporter:v0.29.1
 PYTHON_IMAGE=python:3.14-slim
-STACKS="modules/cell live/aws-budget/10-foundation live/gcp-budget/10-foundation live/aws-dev/10-foundation live/gcp-dev/10-foundation live/aws-dev/20-bootstrap live/gcp-dev/20-bootstrap live/global/00-ci-identity live/global/20-origin-tls live/global/30-traffic"
+STACKS="modules/cell live/aws-budget/10-foundation live/gcp-budget/10-foundation live/aws-dev/10-foundation live/gcp-dev/10-foundation live/aws-dev/20-bootstrap live/gcp-dev/20-bootstrap live/global/00-ci-identity live/global/20-origin-tls live/global/30-traffic live/global/40-control-plane"
 docker volume create cb-tf-plugins >/dev/null
 docker volume create cb-tofu-plugins >/dev/null
 fail=0
@@ -99,7 +99,9 @@ toolbox() {
 
 check_ansible() {
   step "ansible-lint (production profile) + syntax check"
-  run_or_fail toolbox "ansible-lint --profile production --offline && ansible-playbook -i localhost, --syntax-check playbooks/site.yml"
+  run_or_fail toolbox "ansible-lint --profile production --offline && for playbook in site control_plane prewarm evacuate failback drill propose_evacuation; do ansible-playbook -i localhost, --syntax-check playbooks/\$playbook.yml || exit 1; done"
+  step "control-plane compose file"
+  run_or_fail env CB_CP_ENV_DIR=/nonexistent docker compose -f "$REPO/control-plane/deploy/compose.yaml" config --no-env-resolution --quiet
 }
 
 check_gitops() { # lint + render every chart for every cell, then schema-check the output
@@ -148,7 +150,8 @@ check_policy() { # what the PR comment reports as static checks; the tools thems
   local infra; infra=$(snapshot infra) || { echo "FAILED: snapshot of infra"; fail=1; return; }
   step "tflint (terraform, aws and google rulesets)"
   docker volume create cb-tflint-plugins >/dev/null
-  run_or_fail docker run --rm -v "$infra":/s -v cb-tflint-plugins:/root/.tflint.d -w /s/infra \
+  # 40-control-plane's domain comes from gitops/global, and tflint's google rules evaluate it.
+  run_or_fail docker run --rm -v "$infra":/s -v "$REPO/gitops/global":/s/gitops/global:ro -v cb-tflint-plugins:/root/.tflint.d -w /s/infra \
     --entrypoint sh "$TFLINT_IMAGE" -c 'tflint --init --config /s/infra/.tflint.hcl >/dev/null && tflint --recursive --config /s/infra/.tflint.hcl --format compact'
   step "trivy config (HIGH, CRITICAL)"
   docker volume create cb-trivy-cache >/dev/null
@@ -158,6 +161,8 @@ check_policy() { # what the PR comment reports as static checks; the tools thems
   run_or_fail docker run --rm -v "$infra":/s:ro -w / "$CONFTEST_IMAGE" verify -p /s/infra/policy
   step "CI tools unit tests"
   run_or_fail python3 -I -m unittest discover -s "$REPO/tools/ci" -p 'test_*.py'
+  step "break-glass and ring gate tests"
+  run_or_fail python3 -I -m unittest discover -s "$REPO/tools" -p 'test_*.py'
 }
 
 check_observability() { # the central stack's configuration and rules, offline

@@ -10,6 +10,35 @@ export type Overview = {
   last_drill: { from_cell: string; to_cell: string; outcome: string; shift_seconds: number | null; finished_at: string } | null;
 };
 
+export type Drill = {
+  id: string;
+  from_cell: string;
+  to_cell: string;
+  mode: string;
+  outcome: string;
+  capacity_ratio: number | null;
+  shift_seconds: number | null;
+  failback_seconds: number | null;
+  burn_rate_max: number | null;
+  requests_during: number | null;
+  errors_during: number | null;
+  started_at: string;
+  finished_at: string | null;
+};
+
+export type Drills = { as_of: string; env: string; drills: Drill[] };
+
+export type DrillDetail = {
+  as_of: string;
+  drill: Drill & { capacity_ratio_after_prewarm: number | null; prewarm_seconds: number | null };
+  steps: { seq: number; weights: Record<string, number>; burn_rate: number | null; p95_ms: number | null; decision: string; at: string }[];
+};
+
+export type TrafficChanges = {
+  as_of: string;
+  changes: { id: string; weights: Record<string, number>; source: string; pr_url: string | null; drill_id: string | null; applied_at: string }[];
+};
+
 export type Finding = {
   check_id: string;
   weight: number;

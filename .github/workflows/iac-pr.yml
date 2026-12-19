@@ -60,6 +60,7 @@ jobs:
           persist-credentials: false
 
       - name: fmt, tflint, Trivy, Conftest unit tests
+        shell: bash                # with pipefail: without it, tee would turn a failed check into a pass
         run: bash tools/dev/iac-check.sh policy | tee "$RUNNER_TEMP/policy.log"
 
       - name: Result for the comment

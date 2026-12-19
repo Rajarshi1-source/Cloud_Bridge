@@ -1,0 +1,27 @@
+---
+# One step of the saga: move, wait, measure the receiving cell, record, decide. Needs from_share and seq.
+- name: Compute this step's weights
+  ansible.builtin.set_fact:
+    step_weights: "{{ {from_cell: from_share | int, to_cell: 100 - (from_share | int)} }}"
+
+- name: Apply this step
+  ansible.builtin.include_tasks: apply_weights.yml
+  vars:
+    apply_weights_to: "{{ step_weights }}"
+    apply_weights_reason: "{{ reason | default('drill') }}: {{ drill_id }} step {{ seq }}"
+    apply_weights_source: "{{ 'drill' if mode == 'drill' else 'evacuation' }}"
+
+- name: Wait for health checks and session drain
+  ansible.builtin.pause:
+    seconds: "{{ step_wait_s }}"
+
+- name: Measure and record
+  ansible.builtin.include_tasks: measure_cell.yml
+  vars:
+    measure_seq: "{{ seq }}"
+    measure_hold: false
+
+- name: SLO gate
+  ansible.builtin.fail:
+    msg: "Gate failed at {{ step_weights }}: burn={{ burn_now }} p95={{ p95_now }} ms, limits {{ burn_abort }} and {{ p95_abort_ms }} ms"
+  when: gate_abort | bool

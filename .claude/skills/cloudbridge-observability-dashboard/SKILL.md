@@ -91,6 +91,13 @@ As built (Week 6, `control-plane/api`): no cell runs kube-state-metrics, so HPA 
 - Every number renders with its **as-of timestamp** and source (ledger window, drill id, snapshot time). A panel without data shows "no measurement yet" — never a placeholder number. This is the dashboard-level version of the "never quote an unmeasured number" rule.
 - Pages: `/` overview, `/cost`, `/parity`, `/drills`, `/drills/[id]`, `/traffic` (weight history with source badges: manual / recommender / evacuation / break-glass).
 
+## As built (Week 7)
+
+- `prom.<domain>` serves only `/api/v1/query`, for a drill's or ring promotion's runner, with its own Access service token. `metrics.<domain>` serves only the write path. Real hostnames are `cp-api.<domain>` (cloudflared can't strip `/api`) and `cp.<domain>`.
+- SLIs exclude `/actuator`, `/healthz` and `/admin`, the same as the split rule. Allocator calls aren't users.
+- Pages `/drills`, `/drills/[id]` and `/traffic` exist. `next build` rewrites `tsconfig.json`, so don't commit that.
+- `CB_CAPACITY_PEAK_WINDOW` shortens the 7-day peak window for short-lived environments.
+
 ## Interview soundbites
 
 - "Metrics flow outbound only — cells push, nothing reaches into a cell."

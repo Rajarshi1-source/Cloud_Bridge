@@ -21,6 +21,7 @@
     cell_secrets_dir: "{{ twin_dir }}/state"
     twin_revision: twin
     twin_mirror_url: http://twin-mirror:5000
+    cell_secrets_dispatch_token: twin-dispatch   # the stand-in for GitHub records it, so `twin.sh notify` can see it arrived
     twin_registry_url: http://twin-registry:5000
     cell_secrets_metrics_ca: "{{ lookup('ansible.builtin.file', twin_pki ~ '/ca.crt') }}"
     origin_tls_pair:

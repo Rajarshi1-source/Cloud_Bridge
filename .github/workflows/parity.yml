@@ -61,6 +61,8 @@ jobs:
           PYTHONPATH: control-plane/parity-checker
           CB_CP_URL: ${{ vars.CB_CP_URL }}
           CB_CP_TOKEN: ${{ secrets.CB_CP_TOKEN }}
+          CB_CP_ACCESS_ID: ${{ secrets.CB_CP_ACCESS_ID }}
+          CB_CP_ACCESS_SECRET: ${{ secrets.CB_CP_ACCESS_SECRET }}
         run: |
           post=()
           [ -z "$CB_CP_URL" ] || post=(--post "$CB_CP_URL/parity/snapshots")

@@ -1,0 +1,57 @@
+---
+# Burn rate (99.5% SLO, so a budget of 0.005) and p95 of the receiving cell, from the rules every other
+# consumer reads. No answer at all is not health: a gate that can't see holds the shift back, unless the
+# caller said gate_requires_data=false.
+- name: Burn rate on the receiving cell
+  ansible.builtin.uri:
+    url: "{{ prom }}/api/v1/query"
+    method: POST
+    headers: "{{ access_headers }}"
+    body_format: form-urlencoded
+    body:
+      query: 'cb:error_ratio:rate5m{cb_cell="{{ to_id }}"} / 0.005'
+    return_content: true
+  register: measure_burn
+
+- name: Read p95 on the receiving cell
+  ansible.builtin.uri:
+    url: "{{ prom }}/api/v1/query"
+    method: POST
+    headers: "{{ access_headers }}"
+    body_format: form-urlencoded
+    body:
+      query: 'cb:latency_p95:5m{cb_cell="{{ to_id }}",service="api-gateway"} * 1000'
+    return_content: true
+  register: measure_p95
+
+- name: Extract the values
+  ansible.builtin.set_fact:
+    burn_text: "{{ (measure_burn.json.data.result | first | default({'value': [0, 'NaN']})).value[1] | lower }}"
+    p95_text: "{{ (measure_p95.json.data.result | first | default({'value': [0, 'NaN']})).value[1] | lower }}"
+
+- name: Decide
+  ansible.builtin.set_fact:
+    burn_now: "{{ None if burn_text in ['nan', '+inf', '-inf'] else burn_text | float }}"
+    p95_now: "{{ None if p95_text in ['nan', '+inf', '-inf'] else p95_text | float }}"
+    gate_blind: "{{ burn_text in ['nan', '+inf', '-inf'] or p95_text in ['nan', '+inf', '-inf'] }}"
+
+- name: Decide whether to go on
+  ansible.builtin.set_fact:
+    gate_abort: >-
+      {{ (gate_blind | bool and gate_requires_data | bool)
+         or (burn_now is not none and burn_now | float > burn_abort | float)
+         or (p95_now is not none and p95_now | float > p95_abort_ms | float) }}
+
+- name: Record the step
+  ansible.builtin.uri:
+    url: "{{ cp_api }}/drills/{{ drill_id }}/steps"
+    method: POST
+    headers: "{{ cp_headers }}"
+    body_format: json
+    body:
+      seq: "{{ measure_seq | int }}"
+      weights: "{{ step_weights }}"
+      burn_rate: "{{ burn_now }}"
+      p95_ms: "{{ p95_now }}"
+      decision: "{{ 'abort' if gate_abort | bool else ('hold' if measure_hold | bool else 'advance') }}"
+    status_code: 201

@@ -1,0 +1,11 @@
+---
+- name: Apply this move
+  ansible.builtin.include_tasks: apply_weights.yml
+  vars:
+    apply_weights_to: "{{ failback_weights }}"
+    apply_weights_reason: "failback of drill {{ drill_id }}"
+    apply_weights_source: "{{ 'drill' if mode == 'drill' else 'failback' }}"
+
+- name: Wait for health checks and session drain
+  ansible.builtin.pause:
+    seconds: "{{ step_wait_s }}"

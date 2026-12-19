@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Stands in for Slack and the Event-Driven Ansible webhook on the twin: records what Alertmanager sent,
-one JSON line per delivery, so `twin.sh burn` can prove an alert really arrived at both."""
+"""Stands in for Slack, the Event-Driven Ansible webhook and GitHub's dispatches API on the twin: records what
+Alertmanager and Argo CD sent, one JSON line per delivery, so `twin.sh burn` and `twin.sh notify` can prove it arrived."""
 import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,7 +15,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
-        record = {"path": self.path, "body": body.decode("utf-8", "replace")}
+        record = {"path": self.path, "body": body.decode("utf-8", "replace"), "authorization": self.headers.get("Authorization")}
         with OUT.open("a", encoding="utf-8") as out:
             out.write(json.dumps(record) + "\n")
         self.send_response(200)

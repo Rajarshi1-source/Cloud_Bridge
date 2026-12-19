@@ -5,31 +5,31 @@ groups:
   - name: cb-sli
     rules:
       - record: cb:requests:rate5m
-        expr: sum by (cb_cell, cb_cloud, cb_env, service) (rate(http_server_requests_seconds_count{uri!~"/actuator.*|/healthz.*"}[5m]))
+        expr: sum by (cb_cell, cb_cloud, cb_env, service) (rate(http_server_requests_seconds_count{uri!~"/actuator.*|/healthz.*|/admin.*"}[5m]))
       - record: cb:errors:rate5m
         expr: |
-          sum by (cb_cell, cb_cloud, cb_env, service) (rate(http_server_requests_seconds_count{uri!~"/actuator.*|/healthz.*",status=~"5.."}[5m]))
+          sum by (cb_cell, cb_cloud, cb_env, service) (rate(http_server_requests_seconds_count{uri!~"/actuator.*|/healthz.*|/admin.*",status=~"5.."}[5m]))
           or 0 * cb:requests:rate5m
       - record: cb:latency_p95:5m
-        expr: histogram_quantile(0.95, sum by (cb_cell, cb_cloud, cb_env, service, le) (rate(http_server_requests_seconds_bucket{uri!~"/actuator.*|/healthz.*"}[5m])))
+        expr: histogram_quantile(0.95, sum by (cb_cell, cb_cloud, cb_env, service, le) (rate(http_server_requests_seconds_bucket{uri!~"/actuator.*|/healthz.*|/admin.*"}[5m])))
 
       # Gateway error ratio per cell, one rule per burn-rate window.
       - record: cb:error_ratio:rate5m
         expr: |
-          (sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*",status=~"5.."}[5m])) or 0 * sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*"}[5m])))
-          / sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*"}[5m]))
+          (sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*|/admin.*",status=~"5.."}[5m])) or 0 * sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*|/admin.*"}[5m])))
+          / sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*|/admin.*"}[5m]))
       - record: cb:error_ratio:rate30m
         expr: |
-          (sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*",status=~"5.."}[30m])) or 0 * sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*"}[30m])))
-          / sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*"}[30m]))
+          (sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*|/admin.*",status=~"5.."}[30m])) or 0 * sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*|/admin.*"}[30m])))
+          / sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*|/admin.*"}[30m]))
       - record: cb:error_ratio:rate1h
         expr: |
-          (sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*",status=~"5.."}[1h])) or 0 * sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*"}[1h])))
-          / sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*"}[1h]))
+          (sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*|/admin.*",status=~"5.."}[1h])) or 0 * sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*|/admin.*"}[1h])))
+          / sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*|/admin.*"}[1h]))
       - record: cb:error_ratio:rate6h
         expr: |
-          (sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*",status=~"5.."}[6h])) or 0 * sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*"}[6h])))
-          / sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*"}[6h]))
+          (sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*|/admin.*",status=~"5.."}[6h])) or 0 * sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*|/admin.*"}[6h])))
+          / sum by (cb_cell, cb_cloud, cb_env) (rate(http_server_requests_seconds_count{service="api-gateway",uri!~"/actuator.*|/healthz.*|/admin.*"}[6h]))
       - record: cb:availability:ratio_rate1h
         expr: 1 - cb:error_ratio:rate1h
 

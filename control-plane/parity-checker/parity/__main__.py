@@ -66,10 +66,10 @@ def report(result: Result, as_json: bool, env: str, trigger: str) -> dict:
 
 
 def post(url: str, payload: dict) -> None:
-    request = urllib.request.Request(url, data=json.dumps(payload, default=str).encode(), method="POST", headers={
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {os.environ['CB_CP_TOKEN']}",
-    })
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {os.environ['CB_CP_TOKEN']}"}
+    if os.environ.get("CB_CP_ACCESS_ID"):  # the deployed API is behind Access, which turns away anything without its token
+        headers |= {"CF-Access-Client-Id": os.environ["CB_CP_ACCESS_ID"], "CF-Access-Client-Secret": os.environ.get("CB_CP_ACCESS_SECRET", "")}
+    request = urllib.request.Request(url, data=json.dumps(payload, default=str).encode(), method="POST", headers=headers)
     with urllib.request.urlopen(request, timeout=15) as response:
         print(f"snapshot stored: HTTP {response.status}", file=sys.stderr)
 

@@ -1,0 +1,12 @@
+---
+# Configures the VM global/40-control-plane labelled cb-ansible-role = control_plane:
+#   ansible-playbook -i inventories/control_plane_gcp.yml playbooks/control_plane.yml
+# Environment: CB_DOMAIN, CB_SLACK_WEBHOOK_URL, CF_ACCESS_ALLOCATOR_ID and _SECRET, GCP_PROJECT_ID, GCP_OSLOGIN_USER, plus credentials for the inventory
+# and secret lookups. SSH goes through IAP, as in group_vars/cloud_gcp.yml.
+- name: Configure the control plane
+  hosts: all
+  become: true
+  gather_facts: true
+  roles:
+    - base_hardening
+    - control_plane

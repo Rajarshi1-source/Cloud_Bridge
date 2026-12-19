@@ -261,7 +261,8 @@ Confirmed as stated in the drafts:
 ## Known limits
 
 - **Cells sell nothing until an allocator grants leases.** Week 4 stopped seeding leases on real cells,
-  and the allocator's deployment is Week 6 (the control-plane VM), so `POST /orders` answers
+  and the allocator runs on the control-plane VM (built in Week 7, not applied: see
+  [iac-pipeline.md](iac-pipeline.md#switching-on-the-control-plane-drills-and-the-ring)), so `POST /orders` answers
   `out-of-stock-in-cell` once images from Week 4 are released. Reads and health work.
 - The 2 GiB budget VMs are a tight fit. If a pod stays Pending, check `kubectl describe` before raising
   requests; the budget overrides are in `gitops/cells/<cell>/values.yaml`.

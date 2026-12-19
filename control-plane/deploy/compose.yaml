@@ -1,0 +1,144 @@
+# The control plane on its VM (ansible role control_plane). The same images and the same observability/ configuration
+# as the twin in tools/dev/twin/compose.yaml; what differs is real: a tunnel in place of the edge, and a real Slack and
+# EDA address. Nothing publishes a port: cloudflared is the only way in. Run from a checkout of this repository, with
+# CB_CP_ENV_DIR holding the env files and secrets the role writes.
+name: cb-control-plane
+
+services:
+  db:
+    image: postgres:18.4-alpine
+    env_file: ${CB_CP_ENV_DIR}/db.env
+    volumes:
+      - db:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U allocator"]
+      interval: 5s
+      retries: 10
+    mem_limit: 384m
+    restart: unless-stopped
+
+  # Applies control-plane/migrations once each, then exits. The others wait for it.
+  migrate:
+    image: postgres:18.4-alpine
+    env_file: ${CB_CP_ENV_DIR}/db.env
+    command: [sh, /deploy/migrate.sh]
+    volumes:
+      - ../migrations:/migrations:ro
+      - ./migrate.sh:/deploy/migrate.sh:ro
+      - ${CB_CP_ENV_DIR}/secrets:/secrets:ro
+    depends_on:
+      db:
+        condition: service_healthy
+
+  allocator:
+    build: ../allocator
+    env_file:
+      - ${CB_CP_ENV_DIR}/allocator.env
+      - ${CB_CP_ENV_DIR}/api.env
+    environment:
+      ALLOCATOR_CP_API: http://control-plane-api:8010
+      ALLOCATOR_WEIGHTS_FILE: /weights/terraform.tfvars.json
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ../../infra/live/global/30-traffic:/weights:ro
+    mem_limit: 128m
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  control-plane-api:
+    build: ../api
+    env_file: ${CB_CP_ENV_DIR}/api.env
+    environment:
+      CB_REPO_DIR: /repo
+      CB_PROM_URL: http://prometheus:9090
+      CB_ENV: ${CB_ENV:-budget}
+    volumes:
+      - ../../gitops:/repo/gitops:ro
+      - ../../infra/live/global/30-traffic:/repo/infra/live/global/30-traffic:ro
+    mem_limit: 192m
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  dashboard:
+    build: ../dashboard
+    env_file: ${CB_CP_ENV_DIR}/api.env
+    environment:
+      CP_API_URL: http://control-plane-api:8010
+    mem_limit: 192m
+    depends_on: [control-plane-api]
+    restart: unless-stopped
+
+  # Run daily by the role's systemd timer.
+  collector:
+    profiles: [jobs]
+    build: ../cost-collector
+    env_file: ${CB_CP_ENV_DIR}/api.env
+    environment:
+      CB_PROM_URL: http://prometheus:9090
+      CB_CELLS_FILE: /parity/cells.yaml
+      PYTHONUNBUFFERED: "1"
+    volumes:
+      - ../../parity:/parity:ro
+
+  prometheus:
+    image: prom/prometheus:v3.14.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --web.enable-remote-write-receiver
+    volumes:
+      - ../../observability/prometheus:/etc/prometheus:ro
+      - ${CB_CP_ENV_DIR}/targets:/etc/prometheus/targets:ro
+      - prometheus:/prometheus
+    mem_limit: 512m
+    restart: unless-stopped
+
+  alertmanager:
+    image: prom/alertmanager:v0.33.1
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/tmp/alertmanager
+    volumes:
+      - ../../observability/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ${CB_CP_ENV_DIR}/secrets/slack_url:/etc/alertmanager/slack_url:ro
+    mem_limit: 64m
+    restart: unless-stopped
+
+  blackbox:
+    image: prom/blackbox-exporter:v0.29.1
+    command: [--config.file=/etc/blackbox/blackbox.yml]
+    volumes:
+      - ../../observability/blackbox/blackbox.yml:/etc/blackbox/blackbox.yml:ro
+    mem_limit: 48m
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:13.2.5
+    environment:
+      CP_DB_HOST: db:5432
+      CP_DB_SSLMODE: disable
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/overview.json
+    volumes:
+      - ../../observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../../observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ${CB_CP_ENV_DIR}/secrets/grafana:/etc/grafana/secrets:ro
+    mem_limit: 256m
+    restart: unless-stopped
+
+  cloudflared:
+    image: cloudflare/cloudflared:2026.10.7
+    command: [tunnel, --no-autoupdate, run]
+    env_file: ${CB_CP_ENV_DIR}/tunnel.env   # TUNNEL_TOKEN
+    mem_limit: 64m
+    restart: unless-stopped
+
+volumes:
+  db:
+  prometheus:

@@ -1,0 +1,13 @@
+---
+galaxy_info:
+  role_name: control_plane
+  namespace: cloudbridge
+  author: cloudbridge
+  description: The control plane and central observability stack on their VM, reached only through a tunnel
+  license: MIT
+  min_ansible_version: "2.21"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - noble
+dependencies: []

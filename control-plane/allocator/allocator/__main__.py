@@ -3,6 +3,7 @@
 ALLOCATOR_DATABASE_URL     control-plane Postgres
 ALLOCATOR_CELLS            JSON: {"aws": "https://admin-aws.<domain>", "gcp": "https://admin-gcp.<domain>"}
 ALLOCATOR_WEIGHTS_FILE     infra/live/global/30-traffic/terraform.tfvars.json (re-read every cycle)
+ALLOCATOR_CP_API, CB_CP_TOKEN  optional: the control plane, whose latest traffic change wins over the file
 CF_ACCESS_CLIENT_ID, CF_ACCESS_CLIENT_SECRET   the allocator's Cloudflare Access service token
 ALLOCATOR_INTERVAL_SECONDS (300), ALLOCATOR_LEASE_TTL_SECONDS (900), ALLOCATOR_MARGIN_SECONDS (60)
 ALLOCATOR_SEED_STOCK       optional "SKU-1=1000,SKU-2=200"; never overwrites an existing row
@@ -16,6 +17,7 @@ from pathlib import Path
 
 from .adapters import HttpCells, PostgresStore
 from .core import Config
+from .weights import current_weights
 from .cycle import run_cycle
 
 
@@ -34,7 +36,7 @@ def main() -> None:
         store.seed_stock({sku: int(qty) for sku, qty in (pair.split("=") for pair in seed.split(","))})
     weights_file = Path(env["ALLOCATOR_WEIGHTS_FILE"])
     while True:
-        weights = json.loads(weights_file.read_text())["weights"]
+        weights = current_weights(json.loads(weights_file.read_text())["weights"], env.get("ALLOCATOR_CP_API"), env.get("CB_CP_TOKEN"))
         result = run_cycle(weights, cells, store, datetime.now(UTC), cfg)
         log.info(
             "cycle: %d grants %s, unreachable %s",

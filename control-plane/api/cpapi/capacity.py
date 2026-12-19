@@ -49,6 +49,13 @@ def hpa_max(repo: pathlib.Path, cell: str, service: str) -> int:
     return int(override if override is not None else chart["replicas"]["max"])
 
 
+def hpa_min(repo: pathlib.Path, cell: str, service: str) -> int:
+    chart = _yaml(repo / "gitops" / "charts" / service / "values.yaml")
+    values = _cell_dir(repo, cell) / "values.yaml"
+    override = (_yaml(values).get("replicas") or {}).get("min") if values.exists() else None
+    return int(override if override is not None else chart["replicas"]["min"])
+
+
 def per_service(cap: dict, maxima: dict[str, int], current: dict[str, int]) -> list[dict]:
     rps, fanout = cap.get("perPodRps") or {}, {"api-gateway": 1, **(cap.get("fanout") or {})}
     rows = []

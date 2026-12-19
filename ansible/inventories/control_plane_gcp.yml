@@ -1,0 +1,17 @@
+---
+plugin: google.cloud.gcp_compute
+projects:
+  - "{{ lookup('ansible.builtin.env', 'GCP_PROJECT_ID') }}"
+zones:
+  - asia-south1-a
+filters:
+  - labels.cb-ansible-role = control_plane
+  - status = RUNNING
+auth_kind: application
+hostnames:
+  - name
+keyed_groups:
+  - key: labels['cb-cloud']
+    prefix: cloud
+compose:
+  gcp_zone: zone

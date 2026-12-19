@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
@@ -15,6 +16,7 @@ os.environ.setdefault("DATABASE_URL", "postgresql://unused")
 from fastapi.testclient import TestClient  # noqa: E402
 
 from cpapi import capacity as cap  # noqa: E402
+from cpapi import drills  # noqa: E402
 from cpapi import main  # noqa: E402
 
 HEADERS = {"Authorization": "Bearer test-token"}
@@ -153,6 +155,42 @@ class Routes(unittest.TestCase):
             answer = self.client.get("/capacity/cb-aws-local", headers=HEADERS)
         self.assertEqual(answer.status_code, 409)
         self.assertIn("never measured", answer.text)
+
+
+class DrillArithmetic(unittest.TestCase):
+    STARTED = datetime(2026, 11, 3, 12, 0, tzinfo=UTC)
+
+    def step(self, seconds, decision="continue"):
+        return {"seq": seconds, "at": self.STARTED + timedelta(seconds=seconds), "decision": decision,
+                "weights": {"aws": 0, "gcp": 100}, "burn_rate": 0.0, "p95_ms": 100.0}
+
+    def test_the_first_step_back_is_half_the_share_and_keeps_the_warm_floor(self):
+        self.assertEqual(drills.halfway({"aws": 70, "gcp": 30}, "cb-aws-local", "cb-gcp-local"), {"aws": 35, "gcp": 65})
+        self.assertEqual(drills.halfway({"aws": 70, "gcp": 30}, "cb-gcp-local", "cb-aws-local"), {"gcp": 15, "aws": 85})
+        self.assertEqual(drills.halfway({"aws": 85, "gcp": 15}, "cb-gcp-local", "cb-aws-local"), {"gcp": 10, "aws": 90})
+        self.assertEqual(drills.halfway({"aws": 100, "gcp": 0}, "cb-gcp-local", "cb-aws-local"), {"gcp": 0, "aws": 100})
+
+    def test_shift_time_counts_from_the_first_change_and_not_the_hold(self):
+        steps = [self.step(150), self.step(300), self.step(450), self.step(1050, "hold")]
+        self.assertEqual(drills.shift_seconds(self.STARTED, steps), 450)
+
+    def test_a_shift_that_never_started_is_no_number(self):
+        self.assertIsNone(drills.shift_seconds(None, [self.step(150)]))
+        self.assertIsNone(drills.shift_seconds(self.STARTED, []))
+        self.assertIsNone(drills.shift_seconds(self.STARTED, [self.step(10, "hold")]))
+
+    def test_a_report_never_shows_a_zero_it_did_not_measure(self):
+        drill = {"id": "d1", "from_cell": "cb-aws-local", "to_cell": "cb-gcp-local", "outcome": "aborted", "mode": "drill",
+                 "env": "local", "started_at": self.STARTED}
+        text = drills.report(drill, [])
+        self.assertIn("| Capacity ratio before the shift | not measured |", text)
+        self.assertIn("| Gateway 5xx during the drill | not measured |", text)
+        self.assertNotIn("| 0", text)
+
+    def test_a_measured_zero_is_reported_as_zero(self):
+        drill = {"id": "d1", "from_cell": "cb-aws-local", "to_cell": "cb-gcp-local", "outcome": "completed", "mode": "drill",
+                 "env": "local", "started_at": self.STARTED, "errors_during": 0}
+        self.assertIn("| Gateway 5xx during the drill | 0 |", drills.report(drill, [self.step(150)]))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,86 @@
+---
+# Back to the weights recorded when the evacuation began, in two moves, then the pre-warm comes off:
+#   ansible-playbook playbooks/failback.yml -e from_cell=aws -e to_cell=gcp -e drill_id=<id>
+# from_cell and to_cell are the evacuation's: traffic returns to from_cell. Closes the drill if it's still open.
+- name: Fail back to the recorded weights
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/traffic.yml
+  vars:
+    from_cell: aws
+    to_cell: gcp
+    mode: drill
+    step_wait_s: 150
+    cell_kubectl: "{{ kubectl_overrides[to_id] | default(cells_file[cb_env].cells[to_id].kubectl) }}"
+  tasks:
+    - name: Refuse without a drill to go back from
+      ansible.builtin.assert:
+        that: drill_id | default('') | length > 0
+        fail_msg: "Pass -e drill_id=<id>: the weights to restore are recorded on the drill."
+
+    - name: The way back
+      block:
+        - name: Note when failback began
+          ansible.builtin.set_fact:
+            failback_began: "{{ now(utc=true).timestamp() | int }}"
+
+        - name: Load the weights recorded before the evacuation
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/drills/{{ drill_id }}/original-weights"
+            headers: "{{ cp_headers }}"
+            return_content: true
+          register: failback_recorded
+
+        - name: Step back half way, then to the recorded weights
+          ansible.builtin.include_tasks: tasks/failback_step.yml
+          loop:
+            - "{{ failback_recorded.json.halfway }}"
+            - "{{ failback_recorded.json.weights }}"
+          loop_control:
+            loop_var: failback_weights
+
+        - name: Read the chart's replica floors
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/capacity/{{ to_id }}/chart-replicas"
+            headers: "{{ cp_headers }}"
+            return_content: true
+          register: failback_replicas
+
+        - name: Lower what pre-warm raised
+          ansible.builtin.include_tasks: tasks/set_hpa_mins.yml
+          vars:
+            set_hpa_kubectl: "{{ cell_kubectl }}"
+            set_hpa_services: "{{ failback_replicas.json.services }}"
+
+        - name: Record how long the way back took
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/drills/{{ drill_id }}"
+            method: PATCH
+            headers: "{{ cp_headers }}"
+            body_format: json
+            body:
+              failback_seconds: "{{ (now(utc=true).timestamp() | int) - (failback_began | int) }}"
+
+        - name: Close the drill
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/drills/{{ drill_id }}/complete"
+            method: POST
+            headers: "{{ cp_headers }}"
+          when: mode == 'drill'
+      rescue:
+        # The weights are wherever the last move left them: a person has to look. This must not read as a success.
+        - name: Mark the drill aborted
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/drills/{{ drill_id }}"
+            method: PATCH
+            headers: "{{ cp_headers }}"
+            body_format: json
+            body:
+              outcome: aborted
+          when: mode == 'drill'
+
+        - name: Fail loudly
+          ansible.builtin.fail:
+            msg: "Failback stopped: {{ ansible_failed_result.msg | default('unknown') }}. Check the weights in force (drill {{ drill_id }})."

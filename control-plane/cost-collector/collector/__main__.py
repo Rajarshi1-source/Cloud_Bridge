@@ -3,7 +3,7 @@
     python -m collector cells --cells parity/cells.yaml      # the cells the ledger may name
     python -m collector ledger                               # FOCUS exports, if their sources are set
     python -m collector volumes --days 3                     # request counts from Prometheus
-    python -m collector allocation --days 3                  # service shares from each cell's OpenCost
+    python -m collector allocation --days 3                  # service shares, from what each cell's OpenCost exports
     python -m collector file --provider aws --path x.parquet # one sample file, for tests
 """
 import argparse
@@ -14,7 +14,7 @@ from datetime import timedelta
 import psycopg
 import yaml
 
-from .pullers import opencost_allocation, request_volumes
+from .pullers import allocation_shares, request_volumes
 from .sources import AwsFocusSource, FileFocusSource, GcpFocusSource, utc_today
 from .writer import write
 
@@ -74,18 +74,23 @@ def volumes(conn, days: int) -> None:
 
 
 def allocation(conn, days: int) -> None:
-    urls = json.loads(os.environ.get("CB_OPENCOST_URLS", "{}"))  # {"cb-aws-prod": "https://..."}
-    if not urls:
-        print("allocation: no cell runs OpenCost (CB_OPENCOST_URLS), not measured")
+    prometheus = os.environ.get("CB_PROM_URL")
+    if not prometheus:
+        print("allocation: CB_PROM_URL not configured, not measured")
         return
-    for cell, url in urls.items():
-        for back in range(1, days + 1):
-            rows = opencost_allocation(url, cell, (utc_today() - timedelta(days=back)).date())
-            with conn.cursor() as cursor:
-                cursor.executemany("""INSERT INTO allocation_daily (day, cell_id, service, cpu_share, mem_share, opencost_estimate)
-                                      VALUES (%s, %s, %s, %s, %s, %s)
-                                      ON CONFLICT (day, cell_id, service) DO UPDATE SET cpu_share = EXCLUDED.cpu_share,
-                                        mem_share = EXCLUDED.mem_share, opencost_estimate = EXCLUDED.opencost_estimate""", rows)
+    cells = known_cells(conn)
+    for back in range(1, days + 1):
+        day = (utc_today() - timedelta(days=back)).date()
+        rows = allocation_shares(prometheus, day, cells)
+        if not rows:
+            print(f"allocation: {day}: no cell exports OpenCost's numbers, not measured")
+            continue
+        with conn.cursor() as cursor:
+            cursor.executemany("""INSERT INTO allocation_daily (day, cell_id, service, cpu_share, mem_share, opencost_estimate)
+                                  VALUES (%s, %s, %s, %s, %s, %s)
+                                  ON CONFLICT (day, cell_id, service) DO UPDATE SET cpu_share = EXCLUDED.cpu_share,
+                                    mem_share = EXCLUDED.mem_share, opencost_estimate = EXCLUDED.opencost_estimate""", rows)
+        print(f"allocation: {day}: {len(rows)} rows")
 
 
 def main() -> None:

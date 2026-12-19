@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 
 SERVICES = ("api-gateway", "order-service", "inventory-service")
 # As cb:requests:rate5m counts them: the monitor's probes and scrapes aren't work done for a user.
-SELECTOR = 'uri!~"/actuator.*|/healthz.*"'
+SELECTOR = 'uri!~"/actuator.*|/healthz.*|/admin.*"'
 
 
 def _get_json(url: str, params: dict, headers: dict | None = None) -> dict:
@@ -39,15 +39,22 @@ def request_volumes(prom_url: str, day: date, known_cells: set[str], query=_get_
             if count is not None and cell in known_cells and service in SERVICES]
 
 
-def opencost_allocation(opencost_url: str, cell: str, day: date, query=_get_json) -> list[tuple]:
-    """Each service's share of a cell's CPU and memory that day, from the cell's OpenCost API."""
-    answer = query(f"{opencost_url}/allocation/compute", {
-        "window": f"{day.isoformat()}T00:00:00Z,{(day + timedelta(days=1)).isoformat()}T00:00:00Z",
-        "aggregate": "label:app", "accumulate": "true"})
-    allocations = answer["data"][0] if answer.get("data") else {}
-    cpu_total = sum(v.get("cpuCoreHours", 0) for v in allocations.values())
-    memory_total = sum(v.get("ramByteHours", 0) for v in allocations.values())
-    if not cpu_total or not memory_total:
-        return []  # no share is better than a made-up one: the ledger shows the cost as unallocated
-    return [(day, cell, app, v.get("cpuCoreHours", 0) / cpu_total, v.get("ramByteHours", 0) / memory_total, v.get("totalCost"))
-            for app, v in allocations.items() if app in SERVICES]
+def allocation_shares(prom_url: str, day: date, known_cells: set[str], query=_get_json) -> list[tuple]:
+    """Each service's share of its whole cell's CPU and memory that day, from what OpenCost in the cell exports
+    and the agent pushes out. Nothing reaches into a cell for it, as OpenCost's own API would need."""
+    at = datetime(day.year, day.month, day.day, tzinfo=timezone.utc) + timedelta(days=1)
+    pod_is_service = f'"service", "$1", "pod", "({"|".join(SERVICES)})-.*"'
+
+    def run(expr: str) -> list[dict]:
+        return query(f"{prom_url}/api/v1/query", {"query": expr, "time": at.isoformat()})["data"]["result"]
+
+    def shares(metric: str) -> dict:
+        totals = {s["metric"]["cb_cell"]: _number(s["value"][1]) for s in run(f"sum by (cb_cell) (sum_over_time({metric}[1d]))")}
+        used = run(f'sum by (cb_cell, service) (label_replace(sum_over_time({metric}{{namespace="cb-app"}}[1d]), {pod_is_service}))')
+        return {(s["metric"]["cb_cell"], s["metric"]["service"]): _number(s["value"][1]) / totals[s["metric"]["cb_cell"]]
+                for s in used if s["metric"].get("service") and totals.get(s["metric"]["cb_cell"]) and _number(s["value"][1]) is not None}
+
+    cpu, memory = shares("container_cpu_allocation"), shares("container_memory_allocation_bytes")
+    # No share is better than a made-up one: without both, the ledger shows that cost as unallocated.
+    return [(day, cell, service, share, memory[(cell, service)], None)
+            for (cell, service), share in cpu.items() if cell in known_cells and (cell, service) in memory]

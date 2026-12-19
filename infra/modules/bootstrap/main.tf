@@ -12,6 +12,13 @@ variable "ring" {
   }
 }
 
+variable "dispatch_token" {
+  description = "GitHub token Argo CD reports finished syncs with. Empty leaves notifications off: an ephemeral cell has no parity run to trigger."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
 variable "argocd_chart_version" {
   type    = string
   default = "10.10.5" # = argocd_autodeploy_chart_version (Argo CD v3.5.5)
@@ -22,6 +29,13 @@ locals {
     cell = var.cell
     ring = var.ring
   })
+  notifications = yamldecode(templatefile("${path.module}/../../../gitops/bootstrap/argocd-notifications.yaml.tftpl", {
+    cell         = var.cell
+    ring         = var.ring
+    dispatch_url = "https://api.github.com"
+    repo         = "Rajarshi1-source/Cloud_Bridge"
+  }))
+  notify = nonsensitive(var.dispatch_token != "")
 }
 
 resource "helm_release" "argocd" {
@@ -32,12 +46,13 @@ resource "helm_release" "argocd" {
   chart            = "argo-cd"
   version          = var.argocd_chart_version
   wait             = true
-  values = [yamlencode({
+  values = concat([yamlencode({
     dex           = { enabled = false }
     notifications = { enabled = false }
     configs       = { params = { "server.insecure" = true } }
     server        = { service = { type = "ClusterIP" } } # reached by port-forward, never exposed
-  })]
+  })], local.notify ? [yamlencode({ notifications = merge(local.notifications, { secret = { create = true } }) })] : [])
+  set_sensitive = [for token in(local.notify ? [var.dispatch_token] : []) : { name = "notifications.secret.items.dispatch-token", value = token }]
 }
 
 # A local chart rather than kubernetes_manifest: that resource needs the ApplicationSet CRD to exist

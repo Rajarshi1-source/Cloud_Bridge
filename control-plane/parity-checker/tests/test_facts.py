@@ -5,9 +5,11 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
 from parity import manifests  # noqa: E402
+from parity.__main__ import post  # noqa: E402
 from parity.engine import FactUnavailable, evaluate  # noqa: E402
 from parity.facts import AwsManagedFacts, FLYWAY_QUERY, GcpManagedFacts, K3sFacts, RenderedFacts, parse_flyway  # noqa: E402
 
@@ -194,6 +196,18 @@ spec: {{source: {{chart: traefik, targetRevision: "{version}"}}}}
     def test_one_cell_can_not_be_compared_with_itself(self):
         with self.assertRaises(ValueError):
             evaluate({"checks": []}, [object()], [])
+
+
+class Post(unittest.TestCase):
+    def headers(self, **env):
+        with mock.patch.dict("os.environ", {"CB_CP_TOKEN": "t", **env}, clear=True), mock.patch("urllib.request.urlopen") as opened:
+            post("https://cp-api.example/parity/snapshots", {})
+        return dict(opened.call_args.args[0].header_items())
+
+    def test_a_snapshot_gets_through_access_when_the_api_is_behind_it(self):
+        sent = self.headers(CB_CP_ACCESS_ID="id", CB_CP_ACCESS_SECRET="secret")
+        self.assertEqual((sent["Cf-access-client-id"], sent["Cf-access-client-secret"], sent["Authorization"]), ("id", "secret", "Bearer t"))
+        self.assertNotIn("Cf-access-client-id", self.headers())
 
 
 if __name__ == "__main__":

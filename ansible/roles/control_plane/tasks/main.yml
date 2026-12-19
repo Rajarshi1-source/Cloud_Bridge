@@ -1,0 +1,135 @@
+---
+# The control plane on its VM: Docker, this repository at a pinned ref, its secrets, then control-plane/deploy/compose.yaml.
+- name: Install Docker and Compose
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose-v2, git]
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: control_plane_start | bool
+
+- name: Check out the repository
+  ansible.builtin.git:
+    repo: "{{ control_plane_repo }}"
+    dest: "{{ control_plane_dir }}"
+    version: "{{ control_plane_ref }}"
+    depth: 1
+  when: control_plane_start | bool
+
+- name: Create the directories for secrets and environment files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0750"
+  loop:
+    - "{{ control_plane_env_dir }}"
+    - "{{ control_plane_env_dir }}/secrets"
+    - "{{ control_plane_env_dir }}/secrets/grafana"
+    - "{{ control_plane_env_dir }}/targets"
+
+# Generated once on this disk, like the budget cells' database password: the database here keeps them.
+- name: Generate the passwords and the API's token, once
+  ansible.builtin.shell:
+    cmd: umask 022; openssl rand -hex 32 >"{{ item }}"
+    creates: "{{ item }}"
+  loop:
+    - "{{ control_plane_env_dir }}/secrets/db_password"
+    - "{{ control_plane_env_dir }}/secrets/cp_writer_password"
+    - "{{ control_plane_env_dir }}/secrets/grafana/cp_reader_password"
+    - "{{ control_plane_env_dir }}/secrets/api_token"
+  no_log: true
+
+- name: Read them
+  ansible.builtin.slurp:
+    src: "{{ control_plane_env_dir }}/secrets/{{ item }}"
+  loop: [db_password, cp_writer_password, api_token]
+  register: control_plane_generated
+  no_log: true
+
+- name: Write the environment files
+  ansible.builtin.copy:
+    dest: "{{ control_plane_env_dir }}/{{ item.file }}"
+    mode: "0640"
+    content: "{{ item.content }}"
+  loop:
+    - file: db.env
+      content: |
+        POSTGRES_USER=allocator
+        POSTGRES_PASSWORD={{ control_plane_generated.results[0].content | b64decode | trim }}
+        POSTGRES_DB=allocator
+    - file: api.env
+      content: |
+        CB_CP_TOKEN={{ control_plane_generated.results[2].content | b64decode | trim }}
+        DATABASE_URL=postgresql://cp_writer:{{ control_plane_generated.results[1].content | b64decode | trim }}@db:5432/controlplane
+    - file: allocator.env
+      content: |
+        ALLOCATOR_DATABASE_URL=postgresql://allocator:{{ control_plane_generated.results[0].content | b64decode | trim }}@db:5432/allocator
+        ALLOCATOR_CELLS={{ control_plane_cells | to_json }}
+        CF_ACCESS_CLIENT_ID={{ control_plane_allocator_token.client_id }}
+        CF_ACCESS_CLIENT_SECRET={{ control_plane_allocator_token.client_secret }}
+    - file: tunnel.env
+      content: |
+        TUNNEL_TOKEN={{ control_plane_tunnel_token }}
+  loop_control:
+    label: "{{ item.file }}"
+  no_log: true
+
+- name: Alertmanager's Slack address
+  ansible.builtin.copy:
+    dest: "{{ control_plane_env_dir }}/secrets/slack_url"
+    mode: "0644"
+    content: "{{ control_plane_slack_url }}"
+  no_log: true
+
+- name: What the blackbox probe checks through the edge
+  ansible.builtin.copy:
+    dest: "{{ control_plane_env_dir }}/targets/edge.yml"
+    mode: "0644"
+    content: |
+      - targets: {{ ['https://app.' ~ control_plane_domain ~ '/healthz/cell'] | to_json }}
+
+- name: Start the control plane
+  ansible.builtin.command:
+    cmd: docker compose -f control-plane/deploy/compose.yaml up -d --build --wait
+    chdir: "{{ control_plane_dir }}"
+  environment:
+    CB_CP_ENV_DIR: "{{ control_plane_env_dir }}"
+    CB_ENV: "{{ control_plane_env }}"
+  register: control_plane_up
+  changed_when: control_plane_up.stderr is search('Started|Recreated|Created')
+  when: control_plane_start | bool
+
+- name: Run the daily cost and volume job
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item.name }}"
+    mode: "0644"
+    content: "{{ item.content }}"
+  loop:
+    - name: cb-collector.service
+      content: |
+        [Unit]
+        Description=CloudBridge cost and request-volume collector
+        [Service]
+        Type=oneshot
+        WorkingDirectory={{ control_plane_dir }}
+        Environment=CB_CP_ENV_DIR={{ control_plane_env_dir }}
+        ExecStart=/usr/bin/docker compose -f control-plane/deploy/compose.yaml --profile jobs run --rm collector daily
+    - name: cb-collector.timer
+      content: |
+        [Unit]
+        Description=Daily, once yesterday has finished
+        [Timer]
+        OnCalendar=*-*-* 18:35:00 UTC
+        Persistent=true
+        [Install]
+        WantedBy=timers.target
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Enable the timer
+  ansible.builtin.systemd_service:
+    name: cb-collector.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: control_plane_start | bool

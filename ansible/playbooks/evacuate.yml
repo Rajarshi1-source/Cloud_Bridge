@@ -1,0 +1,188 @@
+---
+# Moves traffic off a cell, in steps, only if the other cell can take it:
+#   ansible-playbook playbooks/evacuate.yml -e from_cell=aws -e to_cell=gcp -e mode=real
+# record -> capacity >= 1.2 -> pre-warm -> steps -> burn > 6 or p95 > 600 ms aborts -> compensate -> report.
+# mode=drill leaves the drill open for failback.yml to close (playbooks/drill.yml). mode=real closes it here,
+# and the workflow that ran it opens the PR that commits the final weights.
+- name: Evacuate traffic (stepped, SLO-gated, compensating)
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/traffic.yml
+  vars:
+    from_cell: aws
+    to_cell: gcp
+    mode: drill
+    steps: [50, 25, 0]
+    step_wait_s: 150            # 2 x monitor interval + drain, on real Cloudflare
+    burn_abort: 6.0
+    p95_abort_ms: 600
+    min_capacity_ratio: 1.2
+    gate_requires_data: true
+    cell_kubectl: "{{ kubectl_overrides[to_id] | default(cells_file[cb_env].cells[to_id].kubectl) }}"
+  tasks:
+    - name: Read the reviewed weights (the compensation target)
+      ansible.builtin.set_fact:
+        original_weights: "{{ (lookup('ansible.builtin.file', traffic_stack ~ '/terraform.tfvars.json') | from_json).weights }}"
+        shift_began: false
+        prewarmed: false
+
+    - name: Open the drill record
+      ansible.builtin.uri:
+        url: "{{ cp_api }}/drills"
+        method: POST
+        headers: "{{ cp_headers }}"
+        body_format: json
+        body:
+          from_cell: "{{ from_id }}"
+          to_cell: "{{ to_id }}"
+          mode: "{{ mode }}"
+        status_code: 201
+      register: drill
+
+    - name: Keep the drill's id
+      ansible.builtin.set_fact:
+        drill_id: "{{ drill.json.id }}"
+
+    - name: The saga
+      block:
+        # The gate's own arithmetic can't refuse a step that raises the source's share, so drop those: from a cell
+        # at 30%, a first step of 50 would send it more traffic while it is being evacuated.
+        - name: Keep only steps that lower the source's share
+          ansible.builtin.set_fact:
+            shift_steps: "{{ steps | map('int') | select('lt', original_weights[from_cell] | int) | list }}"
+
+        - name: Refuse when there's nothing to move
+          ansible.builtin.fail:
+            msg: "{{ from_id }} is at {{ original_weights[from_cell] }}%: nothing to evacuate"
+          when: shift_steps | length == 0
+
+        - name: Capacity check (the formula lives only in the control-plane API)
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/capacity/{{ to_id }}"
+            headers: "{{ cp_headers }}"
+            return_content: true
+            status_code: [200, 409, 503]
+          register: capacity
+
+        - name: Refuse when capacity can't be established
+          ansible.builtin.fail:
+            msg: "Refusing to evacuate into {{ to_id }}: {{ capacity.json.detail | default('no answer') }}"
+          when: capacity.status != 200
+
+        - name: Record the capacity ratio
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/drills/{{ drill_id }}"
+            method: PATCH
+            headers: "{{ cp_headers }}"
+            body_format: json
+            body:
+              capacity_ratio: "{{ capacity.json.capacity_ratio }}"
+
+        # At its HPA max a cell still short of the ratio gets no better from a pre-warm: refuse without trying.
+        - name: Refuse an undersized cell
+          ansible.builtin.fail:
+            msg: "Capacity ratio {{ capacity.json.capacity_ratio }} < {{ min_capacity_ratio }} at HPA max: evacuating would cascade."
+          when: capacity.json.capacity_ratio | float < min_capacity_ratio | float
+
+        - name: Pre-warm when current replicas can't absorb the load
+          ansible.builtin.include_tasks: tasks/prewarm.yml
+          when: >-
+            capacity.json.capacity_ratio_at_current_replicas is none
+            or capacity.json.capacity_ratio_at_current_replicas | float < min_capacity_ratio | float
+
+        - name: Check again after pre-warm
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/capacity/{{ to_id }}"
+            headers: "{{ cp_headers }}"
+            return_content: true
+          register: capacity_after
+          when: prewarmed | bool
+
+        - name: Record the pre-warm
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/drills/{{ drill_id }}"
+            method: PATCH
+            headers: "{{ cp_headers }}"
+            body_format: json
+            body:
+              prewarm_seconds: "{{ prewarm_seconds | int }}"
+              capacity_ratio_after_prewarm: "{{ capacity_after.json.capacity_ratio_at_current_replicas }}"
+          when: prewarmed | bool
+
+        - name: Refuse when pre-warm didn't reach the ratio
+          ansible.builtin.fail:
+            msg: "After pre-warm the ratio at current replicas is {{ capacity_after.json.capacity_ratio_at_current_replicas }}, under {{ min_capacity_ratio }}."
+          when: >-
+            prewarmed | bool and (capacity_after.json.capacity_ratio_at_current_replicas is none
+            or capacity_after.json.capacity_ratio_at_current_replicas | float < min_capacity_ratio | float)
+
+        - name: Note that traffic begins to move
+          ansible.builtin.set_fact:
+            shift_began: true
+
+        - name: Start the shift clock
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/drills/{{ drill_id }}"
+            method: PATCH
+            headers: "{{ cp_headers }}"
+            body_format: json
+            body:
+              shift_started: true
+
+        - name: Apply each step with its SLO gate
+          ansible.builtin.include_tasks: tasks/shift_step.yml
+          loop: "{{ shift_steps }}"
+          loop_control:
+            loop_var: from_share
+            index_var: seq
+
+        - name: Close a real evacuation (a drill stays open until it has failed back)
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/drills/{{ drill_id }}/complete"
+            method: POST
+            headers: "{{ cp_headers }}"
+          when: mode != 'drill'
+      rescue:
+        - name: Remember why it stopped
+          ansible.builtin.set_fact:
+            saga_failure: "{{ ansible_failed_result.msg | default('unknown') }}"
+
+        - name: Compensate by restoring the reviewed weights
+          ansible.builtin.include_tasks: tasks/apply_weights.yml
+          vars:
+            apply_weights_to: "{{ original_weights }}"
+            apply_weights_reason: "compensation for drill {{ drill_id }}"
+            apply_weights_source: "{{ 'drill' if mode == 'drill' else 'evacuation' }}"
+          when: shift_began | bool
+
+        - name: Read the chart's replica floors
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/capacity/{{ to_id }}/chart-replicas"
+            headers: "{{ cp_headers }}"
+            return_content: true
+          register: chart_replicas
+          when: prewarmed | bool
+
+        - name: Lower what pre-warm raised
+          ansible.builtin.include_tasks: tasks/set_hpa_mins.yml
+          vars:
+            set_hpa_kubectl: "{{ cell_kubectl }}"
+            set_hpa_services: "{{ chart_replicas.json.services }}"
+          when: prewarmed | bool
+
+        - name: Mark how it ended
+          ansible.builtin.uri:
+            url: "{{ cp_api }}/drills/{{ drill_id }}"
+            method: PATCH
+            headers: "{{ cp_headers }}"
+            body_format: json
+            body:
+              outcome: "{{ 'rolled_back' if shift_began | bool else 'aborted' }}"
+
+        - name: Fail loudly
+          ansible.builtin.fail:
+            msg: >-
+              Evacuation {{ 'rolled back to ' ~ original_weights if shift_began | bool else 'refused, no traffic moved' }}:
+              {{ saga_failure }} (drill {{ drill_id }})

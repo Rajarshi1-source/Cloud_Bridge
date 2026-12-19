@@ -101,6 +101,21 @@ Guard against flapping: rulebook throttle (`throttle: once_within: 30 minutes, g
 - Use FQCNs (`ansible.builtin.template`) — ansible-lint production profile requires them.
 - Keep cloud differences in `group_vars/cloud_*.yml`, never `when: cloud == "aws"` scattered through tasks.
 
+## As built (Week 7, on the twin)
+
+Rules the saga learned from running, not from design:
+
+- **HPA minimums.** Pre-warm patches `minReplicas` and failback resets them; the ApplicationSet's `ignoreDifferences` on `/spec/minReplicas` is what stops Argo CD reverting the patch.
+- **Steps skip what's already true.** Steps are filtered to those below the leaving cell's current share, so a cell at 30 doesn't go up to 50 on its way out.
+- **A blind gate aborts.** No series is a failure, never a pass. The SLIs must exclude `/admin`: the allocator's calls otherwise make a cell with no users read burn 0 and pass as healthy.
+- **`aborted` is not `rolled_back`.** A refusal before any traffic moved is `aborted`; a compensation after it moved is `rolled_back`.
+- **A drill closes after failback,** so its report covers the return as well as the shift. `traffic_changes` records each applied weight with `drill_id`.
+- **The allocator follows the last applied change,** not only the reviewed file, or a cell receiving everything sells out half way through.
+- **Gates read a 5-minute window.** A second drill straight after a failed one aborts correctly on the first one's errors; wait it out.
+- **Break-glass records through Access:** `tools/cf_break_glass.py` needs `CB_CP_ACCESS_ID` and `CB_CP_ACCESS_SECRET`, or its audit write is refused and only a warning shows.
+
+Test with `tools/dev/twin.sh drill aws|gcp` and `twin.sh drill-checks [refusals gate_aborts break_glass prewarm blind_gate]`. To inject a gate failure, delete a NetworkPolicy with Argo's controller stopped: zero replicas makes pre-warm wait instead of the gate failing.
+
 ## Interview soundbites
 
 - "Health-based failover asks *is it up?* My playbook asks *can it take the load?* — and refuses if the answer is no."

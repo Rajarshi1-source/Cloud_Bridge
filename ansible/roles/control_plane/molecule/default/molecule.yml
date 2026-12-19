@@ -1,0 +1,31 @@
+---
+# Files only: starting the stack needs Docker in Docker. `docker compose config` in iac-check.sh checks the compose file.
+driver:
+  name: docker
+platforms:
+  - name: control-plane-ubuntu
+    image: ubuntu:24.04
+    pre_build_image: false
+provisioner:
+  name: ansible
+  inventory:
+    group_vars:
+      all:
+        control_plane_start: false
+        control_plane_domain: cloudbridge.test
+        control_plane_slack_url: http://slack.test/hook
+        control_plane_tunnel_token: tunnel-test
+        control_plane_allocator_token:
+          client_id: allocator-id
+          client_secret: allocator-secret
+verifier:
+  name: ansible
+scenario:
+  test_sequence:
+    - destroy
+    - syntax
+    - create
+    - converge
+    - idempotence
+    - verify
+    - destroy
