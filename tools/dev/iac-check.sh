@@ -101,7 +101,10 @@ check_ansible() {
   step "ansible-lint (production profile) + syntax check"
   run_or_fail toolbox "ansible-lint --profile production --offline && for playbook in site control_plane prewarm evacuate failback drill propose_evacuation; do ansible-playbook -i localhost, --syntax-check playbooks/\$playbook.yml || exit 1; done"
   step "control-plane compose file"
-  run_or_fail env CB_CP_ENV_DIR=/nonexistent docker compose -f "$REPO/control-plane/deploy/compose.yaml" config --no-env-resolution --quiet
+  local env_dir; env_dir=$(mktemp -d)   # empty files: some Compose versions want them to exist even here
+  touch "$env_dir"/{db,api,allocator,tunnel}.env
+  run_or_fail env CB_CP_ENV_DIR="$env_dir" docker compose -f "$REPO/control-plane/deploy/compose.yaml" config --quiet
+  rm -rf "$env_dir"
 }
 
 check_gitops() { # lint + render every chart for every cell, then schema-check the output
