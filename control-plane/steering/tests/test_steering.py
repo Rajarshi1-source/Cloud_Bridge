@@ -31,7 +31,7 @@ def inputs(days=28, aws_per_req=0.0003, gcp_per_req=0.0002, **changes):
         rows.append({"day": str(date(2026, 12, 20) - timedelta(days=back - 1)),
                      "aws": {"requests": total * share, "cost": (900 + aws_per_req * total * share) * (1 + rng.normal(0, 0.01)), "p95_ms": 120.0},
                      "gcp": {"requests": total * (1 - share), "cost": (600 + gcp_per_req * total * (1 - share)) * (1 + rng.normal(0, 0.01)), "p95_ms": 130.0}})
-    return {"applied_weights": dict(WEIGHTS), "last_direction": 0, "billing_as_of": "2026-12-20", "currency": "INR", "unconverted": [],
+    return {"applied_weights": dict(WEIGHTS), "last_direction": 0, "data_as_of": "2026-12-20", "currency": "INR", "unconverted": [],
             "capacity": {c: {"capacity_rps": 200.0, "peak_rps_7d": 60.0} for c in ("aws", "gcp")}, "days": rows, **changes}
 
 
@@ -91,13 +91,13 @@ class Weekly(unittest.TestCase):
         self.assertIn("INR a month", body)
 
     def test_refuses_stale_billing(self):
-        self.refuses("96 h|99 h|100 h", billing_as_of="2026-12-16")
+        self.refuses("96 h|99 h|100 h", data_as_of="2026-12-16")
 
     def test_a_bill_three_days_after_its_day_ended_is_still_fresh(self):
-        decide(inputs(billing_as_of="2026-12-18"), WEIGHTS, NOW)
+        decide(inputs(data_as_of="2026-12-18"), WEIGHTS, NOW)
 
     def test_refuses_without_a_bill(self):
-        self.refuses("no billing data", billing_as_of=None)
+        self.refuses("no billing data", data_as_of=None)
 
     def test_refuses_too_little_history(self):
         self.refuses("20 days", days=20)
@@ -141,7 +141,7 @@ class Job(unittest.TestCase):
         self.assertFalse((out / "body.md").exists())
 
     def test_a_refusal_exits_3_and_decides_nothing(self):
-        rc, document, out = self.propose(inputs(billing_as_of=None))
+        rc, document, out = self.propose(inputs(data_as_of=None))
         self.assertEqual((rc, document["weights"]), (3, WEIGHTS))
         self.assertFalse((out / "decision.json").exists())
 

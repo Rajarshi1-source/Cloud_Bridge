@@ -51,12 +51,12 @@ def propose(args) -> int:
     new = proposed_weights(rec)
     decision = {"current_weights": current, "proposed": new, "est_saving_inr_month": round(rec.saving_month, 2),
                 "binding_constraint": rec.binding, "model": {**model, "reasons": rec.reasons}, "backtest": backtest,
-                "data_as_of": f"{inputs['billing_as_of']}T00:00:00Z"}
+                "data_as_of": f"{inputs['data_as_of']}T00:00:00Z"}
     (out / "decision.json").write_text(json.dumps(decision, indent=2), encoding="utf-8")
     print(f"aws {current['aws']} to {new['aws']}: {rec.binding}. " + " ".join(f"{r}." for r in rec.reasons))
     if new == current:
         return 0
-    (out / "body.md").write_text(pr_body(rec, current, model, backtest, inputs["billing_as_of"]) + "\n", encoding="utf-8")
+    (out / "body.md").write_text(pr_body(rec, current, model, backtest, inputs["data_as_of"]) + "\n", encoding="utf-8")
     weights_file.write_text(json.dumps({**document, "weights": new}, indent=2) + "\n", encoding="utf-8", newline="\n")
     return 0
 

@@ -167,13 +167,13 @@ class Steering(unittest.TestCase):
     def test_the_older_bill_dates_the_data_and_its_newest_day_is_not_fitted(self):
         found = [self.row(c, d) for c in self.CLOUDS for d in ("2026-12-01", "2026-12-02")] + [self.row("cb-aws-x", "2026-12-03")]
         answer = queries.steering_days(found, self.CLOUDS)
-        self.assertEqual(answer["billing_as_of"], "2026-12-02")
+        self.assertEqual(answer["data_as_of"], "2026-12-02")
         self.assertEqual([d["day"] for d in answer["days"]], ["2026-12-01"])
         self.assertEqual(set(answer["days"][0]), {"day", "aws", "gcp"})
 
     def test_one_cloud_without_a_bill_is_no_date_and_no_days(self):
         answer = queries.steering_days([self.row("cb-aws-x", "2026-12-01")], self.CLOUDS)
-        self.assertEqual((answer["billing_as_of"], answer["days"]), (None, []))
+        self.assertEqual((answer["data_as_of"], answer["days"]), (None, []))
 
     def test_a_currency_with_no_rate_is_named(self):
         self.assertEqual(queries.steering_days([self.row("cb-aws-x", "2026-12-01", None, ["USD"])], self.CLOUDS)["unconverted"], ["USD"])

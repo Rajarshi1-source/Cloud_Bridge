@@ -131,7 +131,7 @@ def steering_days(found: list[dict], clouds: dict[str, str]) -> dict:
     for r in found:
         if as_of and r["day"] < as_of:
             days.setdefault(r["day"], {"day": r["day"]})[clouds[r["cell_id"]]] = {k: r[k] for k in ("cost", "requests", "p95_ms")}
-    return {"billing_as_of": as_of, "days": [days[d] for d in sorted(days)][-28:],
+    return {"data_as_of": as_of, "days": [days[d] for d in sorted(days)][-28:],
             "unconverted": sorted({c for r in found for c in r["unconverted"] or []})}
 
 
