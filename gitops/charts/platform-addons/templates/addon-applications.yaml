@@ -154,7 +154,7 @@ spec:
             internal: { enabled: false }
             external:
               enabled: true
-              url: {{ required "opencost.prometheusUrl is set by the cell values" .Values.opencost.prometheusUrl | quote }}
+              url: http://prom-query.{{ .Values.network.monitoringNamespace }}:9090
           ui: { enabled: false }
           metrics:
             serviceMonitor: { enabled: false }

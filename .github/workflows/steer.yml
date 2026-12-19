@@ -1,0 +1,83 @@
+# The weekly steering recommendation: reads what the control plane measured, and at most opens a pull request that
+# edits one file. It never applies anything. With no control plane, or data too thin or too old, it says so and proposes nothing.
+name: steer
+
+on:
+  schedule:
+    - cron: "30 4 * * 1"           # Monday 10:00 IST
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: steer
+  cancel-in-progress: false
+
+jobs:
+  recommend:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Report when nothing is configured
+        if: vars.CB_CP_URL == ''
+        run: |
+          echo "::notice::No recommendation: there is no control plane to read (CB_CP_URL is unset)."
+          {
+            echo "### Steering: not measured"
+            echo "No billing data was read and no weights were considered."
+          } >>"$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: vars.CB_CP_URL != ''
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        if: vars.CB_CP_URL != ''
+        with:
+          python-version: "3.14"
+      - name: Backtest the policy that is about to be used
+        if: vars.CB_CP_URL != ''
+        run: |
+          pip install --disable-pip-version-check numpy==2.5.0 PyYAML==6.0.3
+          python evals/steering/backtest.py --out "$RUNNER_TEMP/backtest.json"
+      - name: Recommend
+        id: recommend
+        if: vars.CB_CP_URL != ''
+        env:
+          PYTHONPATH: control-plane/steering
+          CB_CP_URL: ${{ vars.CB_CP_URL }}
+          CB_CP_TOKEN: ${{ secrets.CB_CP_TOKEN }}
+          CB_CP_ACCESS_ID: ${{ secrets.CB_CP_ACCESS_ID }}
+          CB_CP_ACCESS_SECRET: ${{ secrets.CB_CP_ACCESS_SECRET }}
+        run: |
+          out="$RUNNER_TEMP/steer"; rc=0
+          python -m steering propose --weights infra/live/global/30-traffic/terraform.tfvars.json \
+            --backtest "$RUNNER_TEMP/backtest.json" --out "$out" >"$RUNNER_TEMP/answer.txt" || rc=$?
+          cat "$RUNNER_TEMP/answer.txt"
+          { echo "### Steering"; cat "$RUNNER_TEMP/answer.txt"; } >>"$GITHUB_STEP_SUMMARY"
+          [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || exit "$rc"
+          if [ -f "$out/decision.json" ]; then echo "decided=true" >>"$GITHUB_OUTPUT"; fi
+          if [ -f "$out/body.md" ]; then echo "moved=true" >>"$GITHUB_OUTPUT"; fi
+      - uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8.1.1
+        id: pr
+        if: steps.recommend.outputs.moved == 'true'
+        with:
+          token: ${{ secrets.CB_BOT_TOKEN || github.token }}
+          branch: steering/weights
+          delete-branch: true
+          add-paths: infra/live/global/30-traffic/terraform.tfvars.json
+          commit-message: "steering: propose new traffic weights"
+          title: "steering: propose new traffic weights"
+          labels: traffic:recommender
+          body-path: ${{ runner.temp }}/steer/body.md
+      - name: Record the decision
+        if: steps.recommend.outputs.decided == 'true'
+        env:
+          PYTHONPATH: control-plane/steering
+          CB_CP_URL: ${{ vars.CB_CP_URL }}
+          CB_CP_TOKEN: ${{ secrets.CB_CP_TOKEN }}
+          CB_CP_ACCESS_ID: ${{ secrets.CB_CP_ACCESS_ID }}
+          CB_CP_ACCESS_SECRET: ${{ secrets.CB_CP_ACCESS_SECRET }}
+          PR_URL: ${{ steps.pr.outputs.pull-request-url }}
+        run: python -m steering record --out "$RUNNER_TEMP/steer" --pr-url "$PR_URL"

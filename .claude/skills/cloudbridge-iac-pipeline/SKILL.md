@@ -29,8 +29,17 @@ Built in `.github/workflows/` and `tools/ci/`, switch-on list in `docs/runbooks/
 - **Saved plan between jobs:** the plan job runs outside any environment, encrypts `tfplan` with `CB_PLAN_KEY` and hands the SHA-256 to the apply job, which checks it before applying.
 - **Unconfigured means "not planned":** a stack whose identity isn't set shows that in the comment and fails nothing; a missing Infracost key reads "not measured", never zero.
 - **One-sided warning comes from plan counts, not file paths:** `modules/cell` holds both clouds' code, so a file-based check is wrong.
-- **Plan-risk gate:** Week 8, so its row isn't in the comment yet.
 - **A gate piped into `tee` needs `shell: bash`** (found in Week 7). GitHub's default shell runs without `pipefail`, so `iac-pr.yml` and `ring-promote.yml` would both have reported a failed gate as a pass.
+
+## As built (Week 8, plan risk)
+
+`control-plane/plan-risk` and `evals/plan-risk` (73 plans, 7 of them unedited from `terraform test -json -verbose`). Where it differs from the text below, this wins:
+- **The starter's rules fail their own gate:** recall 0.576 and precision 0.871 on this set. They missed `forget` (a resource dropped from state), the Cloudflare load balancer, standalone ingress rules, IPv6, port ranges that contain 22, and firewall rules being widened.
+- **Unknown ingress only counts for inline rules.** AWS security groups show `ingress` as unknown on every create.
+- **An override is checked against time:** the label must be newer than the first finished plan of that commit, or nobody could have read it. Each new commit needs it again.
+- **No verdict can't be overridden.** A crashed rule run isn't a risk someone accepted.
+- **Apply judges the fresh plan again**, and needs the label on the merged PR.
+- **Adding a stateful type means a rule line and an eval case.** Deleting any one of the 11 rules makes the eval fail.
 
 ## Reusable stack workflow (Template Method)
 

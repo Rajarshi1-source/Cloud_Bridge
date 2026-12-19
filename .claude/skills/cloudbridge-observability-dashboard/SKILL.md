@@ -96,6 +96,7 @@ As built (Week 6, `control-plane/api`): no cell runs kube-state-metrics, so HPA 
 - `prom.<domain>` serves only `/api/v1/query`, for a drill's or ring promotion's runner, with its own Access service token. `metrics.<domain>` serves only the write path. Real hostnames are `cp-api.<domain>` (cloudflared can't strip `/api`) and `cp.<domain>`.
 - SLIs exclude `/actuator`, `/healthz` and `/admin`, the same as the split rule. Allocator calls aren't users.
 - Pages `/drills`, `/drills/[id]` and `/traffic` exist. `next build` rewrites `tsconfig.json`, so don't commit that.
+- Cells use the same hostname through `prom-query` (Week 8), for canary analysis and OpenCost. Pages `/steering` and `/plan-risk` exist since Week 8, and `twin.sh steer` checks them with rows in.
 - `CB_CAPACITY_PEAK_WINDOW` shortens the 7-day peak window for short-lived environments.
 
 ## Interview soundbites

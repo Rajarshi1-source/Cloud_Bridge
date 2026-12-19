@@ -1,0 +1,110 @@
+{{- /*
+How something inside a cell asks the central Prometheus a question: canary analysis, and OpenCost, which can't send
+headers of its own. This adds the cell's read token and calls out through Cloudflare Access, so neither of them holds
+it and nothing reaches into the cell. The token comes from the prom-reader Secret; a budget VM gets it from Ansible.
+*/ -}}
+{{- if or .Values.analysis.enabled .Values.opencost.enabled }}
+{{- $q := .Values.promQuery -}}
+{{- $edge := .Values.observability.remoteWrite -}}
+{{- $ns := .Values.network.monitoringNamespace -}}
+{{- $host := printf "prom.%s" .Values.domain -}}
+{{- $config := include "platform-addons.promQueryConfig" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: prom-query
+  namespace: {{ $ns }}
+data:
+  routes.yml: |
+    {{- $config | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: prom-query
+  namespace: {{ $ns }}
+spec:
+  selector: { app: prom-query }
+  ports: [{ port: 9090 }]
+---
+# The namespace admits nobody by default. These two ask questions; nothing else gets an answer.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prom-query-callers
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: { app: prom-query }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: argo-rollouts }
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: opencost }
+      ports:
+        - { port: 9090, protocol: TCP }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: prom-query
+  namespace: {{ $ns }}
+  labels: { app: prom-query }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector:
+    matchLabels: { app: prom-query }
+  template:
+    metadata:
+      labels: { app: prom-query }
+      annotations:
+        checksum/config: {{ $config | sha256sum }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        fsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      {{- with $edge.edgeIp }}
+      hostAliases:                    # the twin's edge has no public DNS name
+        - ip: {{ . | quote }}
+          hostnames: [{{ $host | quote }}]
+      {{- end }}
+      containers:
+        - name: proxy
+          image: {{ $q.image }}
+          args:
+            - --entrypoints.query.address=:9090
+            - --providers.file.filename=/etc/prom-query/routes.yml
+            - --ping=true
+            - --ping.entrypoint=query
+            - --global.checknewversion=false
+            - --global.sendanonymoususage=false
+          env:
+            - { name: GOMEMLIMIT, value: {{ $q.goMemLimit }} }
+            - name: CLIENT_ID
+              valueFrom: { secretKeyRef: { name: prom-reader, key: client-id } }
+            - name: CLIENT_SECRET
+              valueFrom: { secretKeyRef: { name: prom-reader, key: client-secret } }
+          ports: [{ name: query, containerPort: 9090 }]
+          readinessProbe:
+            httpGet: { path: /ping, port: query }
+          resources: {{ toJson $q.resources }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: config, mountPath: /etc/prom-query, readOnly: true }
+            - { name: reader, mountPath: /etc/prom-reader, readOnly: true }
+      volumes:
+        - name: config
+          configMap: { name: prom-query }
+        - name: reader
+          secret: { secretName: prom-reader }
+{{- end }}

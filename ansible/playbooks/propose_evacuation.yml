@@ -23,14 +23,9 @@
         msg: "{{ proposal.json }}"
 
     - name: Start the gated workflow
-      ansible.builtin.command:
-        argv:
-          - gh
-          - workflow
-          - run
-          - evacuate.yml
-          - -f
-          - "from_cell={{ from_cell }}"
-          - -f
-          - "reason=proposed at capacity ratio {{ proposal.json.capacity_ratio }}"
-      changed_when: true
+      ansible.builtin.include_tasks: tasks/dispatch_workflow.yml
+      vars:
+        dispatch_workflow: evacuate.yml
+        dispatch_inputs:
+          from_cell: "{{ from_cell }}"
+          reason: "proposed at capacity ratio {{ proposal.json.capacity_ratio | round(2) }}"

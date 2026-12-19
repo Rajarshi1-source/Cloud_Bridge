@@ -24,7 +24,7 @@ capacity_ratio      = capacity_rps(cell) / peak gateway RPS across all cells
 maxReplicas         = ceil(1.2 x peak_gateway_rps_all_cells x fanout / per_pod_rps)
 ```
 
-Dividing by fan-out matters. Each gateway request makes 1.17 inventory calls, so an inventory pod serves fewer *gateway* requests than its own rate suggests. The first draft of the plan multiplied here, which overstates capacity. The formula lives only in the control-plane API (`control-plane/api/cpapi/capacity.py`), so the playbook, the dashboard and the coming recommender can't disagree.
+Dividing by fan-out matters. Each gateway request makes 1.17 inventory calls, so an inventory pod serves fewer *gateway* requests than its own rate suggests. The first draft of the plan multiplied here, which overstates capacity. The formula lives only in the control-plane API (`control-plane/api/cpapi/capacity.py`), so the playbook, the dashboard and the recommender can't disagree.
 
 What k6 recorded (`gitops/cells/<cell>/capacity.yaml`, on 3 Nov 2026, p95 < 300 ms and errors < 0.5%):
 
@@ -48,7 +48,9 @@ Moving from 70/30 goes through 50, 25 and 0 on the leaving cell, waiting 150 s a
 
 Measured: a deliberate fault at 50/50 aborted with burn 155, and the edge returned to 70/30. A gate with nothing to read also aborts, because silence isn't health. That check found that the allocator's own calls were keeping a cell with no users looking healthy, so the SLIs now leave out `/admin`.
 
-Cloudflare's own monitor still handles a cell that's hard down, in about 2 to 3 minutes. This path is for the slow burn a health check can't see. A full drill on 19 Dec 2026 moved all traffic in 469 s and back in 308 s, with 0 of 7,449 client requests failed ([report](drills/2026-12-19-aws-to-gcp-twin.md)).
+Cloudflare's own monitor still handles a cell that's hard down, in about 2 to 3 minutes. This path is for the slow burn a health check can't see. The latest full drill moved all traffic in 476 s and back in 314 s, with 0 of 7,527 client requests failed ([report](drills/2026-12-19-2029-aws-to-gcp-twin.md)).
+
+Since Week 8 such an alert starts this path by itself. Outside production it starts a drill, at most once an hour per environment. In production it only asks, and a person approves. Tested on the twin by breaking a cell: the alert started its own drill, which completed ([report](drills/2026-12-19-1855-aws-to-gcp-twin.md)).
 
 ## 4. Budget cells run one replica of everything
 
@@ -59,6 +61,8 @@ A starting JVM pegs its CPU, so the HPA used to add a second replica of every se
 - Canary "10%" is really one new pod beside one old pod, with connections deciding the real share. With the JDK client's 30 s idle connections, the old pod took about ten times the new one's orders, so idle connections are now closed after a second.
 
 Managed cells keep the chart's minimum of 2 and maximums of 6, 10 and 10. **Those maximums are still placeholders**, because per-pod numbers from a 2 GiB budget pod don't describe a managed node. Running `tools/load/measure_capacity.py` against the first managed cell gives the real inputs to the formula above.
+
+**A question costs 25 MiB.** Canary analysis and OpenCost need to query a Prometheus, and one that can answer doesn't fit. Each cell runs a 25 MiB proxy to the central one instead. OpenCost itself takes 75 to 105 MiB, the room a canary's extra JVM needs, so it stays off.
 
 **Fit is not proven on a real 2 GiB VM.** A cell here has a 3 GiB limit and used about 2.7 GiB including page cache. If it doesn't fit, the fallback is a larger budget shape on both clouds in the same change, since the parity contract compares shape class.
 
@@ -98,6 +102,22 @@ Workspaces appear only for short-lived `pr-<n>` previews in the dev account.
 ## 8. A cell is warm or drained, never in between
 
 A cell is at 0 or at least 10%. At 3% a cell has cold caches, unJITed code and a scaled-in node pool, and it fails the moment real traffic arrives. Terraform validation, the break-glass script and the database's trigger all enforce the rule, so no path can skip it.
+
+## 9. Cost may move traffic only as far as the evidence goes
+
+The steering recommender looks for a cheaper split each week, and every limit on it is a scaling limit first:
+
+| Limit | Value | Why |
+|---|---|---|
+| Headroom | Peak RPS at the new share x 1.2 stays within measured capacity | The same margin an evacuation needs |
+| Latency | Predicted p95 up to 300 ms, with a steeper slope past the data | Latency bends upwards near a limit, so a straight line is too kind |
+| Range | At most 10 points beyond the highest share seen | Nobody has measured what's past it |
+| Step | 20 points a week | One surprise at a time |
+| Significance | Marginal costs 3 standard errors apart | Two let pure noise move traffic in 22% of replays |
+
+An unsafe split is corrected even when that costs more, and the step limit doesn't apply to a correction.
+
+**Change it when:** real history exists. The backtest replays six synthetic scenarios, 100 seeds each, with 0 breaches of latency or capacity. That tests the policy. It can't say what the bills will do.
 
 ## What hasn't been tested
 

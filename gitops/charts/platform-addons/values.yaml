@@ -26,18 +26,25 @@ ingress:
 # is unreachable, the analysis fails and the canary stops, which is the safe way round.
 analysis:
   enabled: false
-  prometheusAddress: ""
   maxErrorRate: "0.01"
   maxP95Seconds: "0.3"
 
 # Each service's share of the cell's CPU and memory, which is what node cost gets divided by. OpenCost has to
-# query a Prometheus, so prometheusUrl is the same central one as the analysis's. The agent pushes the shares out.
+# query a Prometheus: the central one, as for the analysis. The agent pushes the shares out.
 opencost:
   enabled: false
-  prometheusUrl: ""
   resources:
     requests: { cpu: 10m, memory: 96Mi }
     limits: { memory: 256Mi }
+
+# The cell's one way to query the central Prometheus, through Access with the prom-reader Secret's token. Installed
+# with either of the two above. The same image as the cell's ingress, so a budget cell has already pulled it.
+promQuery:
+  image: traefik:v3.7.14
+  goMemLimit: 40MiB
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 64Mi }
 
 # Prometheus agent: pushes to https://metrics.<domain> through Cloudflare Access. Off until the cell has
 # a metrics-writer Secret and the central receiver exists: without them it would only fill its WAL.

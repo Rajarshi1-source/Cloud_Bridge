@@ -23,6 +23,11 @@ cp_access_headers:
   CF-Access-Client-Secret: "{{ lookup('ansible.builtin.env', 'CB_CP_ACCESS_SECRET') }}"
 cp_headers: "{{ cp_access_headers | combine({'Authorization': 'Bearer ' ~ lookup('ansible.builtin.env', 'CB_CP_TOKEN')}) }}"
 
+# Where alerts start workflows (tasks/dispatch_workflow.yml).
+gh_api: "{{ lookup('ansible.builtin.env', 'CB_GITHUB_API') | default('https://api.github.com', true) }}"
+gh_repo: "{{ lookup('ansible.builtin.env', 'CB_GITHUB_REPO') }}"
+gh_token: "{{ lookup('ansible.builtin.env', 'CB_GITHUB_TOKEN') }}"
+
 # How to reach a cell's Kubernetes API: the same line the parity checker uses, unless overridden.
 cells_file: "{{ lookup('ansible.builtin.file', repo_root ~ '/parity/cells.yaml') | from_yaml }}"
 kubectl_overrides: {}

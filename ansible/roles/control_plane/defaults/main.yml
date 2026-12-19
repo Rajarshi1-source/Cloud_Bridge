@@ -11,6 +11,9 @@ control_plane_cells:
   aws: "https://admin-aws.{{ control_plane_domain }}"
   gcp: "https://admin-gcp.{{ control_plane_domain }}"
 control_plane_slack_url: "{{ lookup('ansible.builtin.env', 'CB_SLACK_WEBHOOK_URL') }}"
+# A fine-grained token with "actions: write" on this repository: what an alert uses to start a drill or a proposal.
+control_plane_github_repo: Rajarshi1-source/Cloud_Bridge
+control_plane_github_token: "{{ lookup('ansible.builtin.env', 'CB_GITHUB_TOKEN') }}"
 # global/30-traffic's outputs, as for the cells' Access settings.
 control_plane_allocator_token:
   client_id: "{{ lookup('ansible.builtin.env', 'CF_ACCESS_ALLOCATOR_ID') }}"

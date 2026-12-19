@@ -75,6 +75,39 @@ export type Cost = {
   freshness: { provider_name: string; latest_day: string; ingested_at: string }[];
 };
 
+type Marginal = { marginal_per_1k: number; marginal_se_per_1k: number };
+
+export type Recommendations = {
+  as_of: string;
+  recommendations: {
+    id: string;
+    current_weights: Record<string, number>;
+    proposed: Record<string, number>;
+    est_saving_inr_month: number;
+    binding_constraint: string;
+    model: { aws: Marginal; gcp: Marginal; days: number; currency: string };
+    backtest: { scenarios: number; violations: number };
+    data_as_of: string;
+    pr_url: string | null;
+    decided: "pending" | "merged" | "closed" | "no_change";
+    created_at: string;
+  }[];
+};
+
+export type PlanRisk = {
+  as_of: string;
+  reports: {
+    id: string;
+    pr_number: number;
+    stack: string;
+    verdict: "pass" | "warn" | "block";
+    overridden: boolean;
+    approver: string | null;
+    findings: { rule: string; verdict: string; address: string; why: string }[];
+    created_at: string;
+  }[];
+};
+
 export async function api<T>(path: string): Promise<T> {
   const response = await fetch(`${process.env.CP_API_URL}${path}`, {
     cache: "no-store",

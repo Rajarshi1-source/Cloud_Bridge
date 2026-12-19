@@ -4,6 +4,7 @@
     python -m collector ledger                               # FOCUS exports, if their sources are set
     python -m collector volumes --days 3                     # request counts from Prometheus
     python -m collector allocation --days 3                  # service shares, from what each cell's OpenCost exports
+    python -m collector fx --currency USD --rate 88.1 --source "RBI reference rate"   # so costs can be compared in INR
     python -m collector file --provider aws --path x.parquet # one sample file, for tests
 """
 import argparse
@@ -93,14 +94,28 @@ def allocation(conn, days: int) -> None:
         print(f"allocation: {day}: {len(rows)} rows")
 
 
+def fx(conn, currency: str, rate: float, source: str, day: str | None) -> None:
+    """Typed in from a published rate, with its source. Nothing here guesses one."""
+    if not rate > 0 or not source:
+        raise SystemExit("fx needs --currency, a positive --rate and --source")
+    conn.execute("""INSERT INTO fx_daily (day, from_ccy, rate, source) VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (day, from_ccy, to_ccy) DO UPDATE SET rate = EXCLUDED.rate, source = EXCLUDED.source""",
+                 (day or utc_today().date(), currency, rate, source))
+    print(f"fx: 1 {currency} = {rate} INR ({source})")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="collector")
-    parser.add_argument("job", choices=["daily", "cells", "ledger", "volumes", "allocation", "file"])
+    parser.add_argument("job", choices=["daily", "cells", "ledger", "volumes", "allocation", "fx", "file"])
     parser.add_argument("--cells", default=os.environ.get("CB_CELLS_FILE", "parity/cells.yaml"))
     parser.add_argument("--days", type=int, default=3)  # a rerun repairs what a missed day left
     parser.add_argument("--provider")
     parser.add_argument("--path")
     parser.add_argument("--key", help="file: a stable name, so a corrected file replaces the earlier one")
+    parser.add_argument("--currency", default="USD")
+    parser.add_argument("--rate", type=float, default=0)
+    parser.add_argument("--source", default="")
+    parser.add_argument("--day", help="fx: the rate's date, today unless given")
     args = parser.parse_args()
     with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as conn:
         if args.job in ("cells", "daily"):
@@ -111,6 +126,8 @@ def main() -> None:
             volumes(conn, args.days)
         if args.job in ("allocation", "daily"):
             allocation(conn, args.days)
+        if args.job == "fx":
+            fx(conn, args.currency, args.rate, args.source, args.day)
         if args.job == "file":
             source = FileFocusSource(args.provider, args.path, args.key)
             for batch in source.batches():

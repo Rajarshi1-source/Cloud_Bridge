@@ -27,7 +27,7 @@ spec:
       successCondition: result[0] < {{ .Values.analysis.maxErrorRate }}
       provider:
         prometheus:
-          address: {{ .Values.analysis.prometheusAddress }}
+          address: http://prom-query.{{ $.Values.network.monitoringNamespace }}:9090
           query: |
             (sum(rate(http_server_requests_seconds_count{ {{- $canary }},status=~"5.."}[2m])) or vector(0))
             / (sum(rate(http_server_requests_seconds_count{ {{- $canary }}}[2m])) > 0)
@@ -41,7 +41,7 @@ spec:
       successCondition: result[0] < {{ .Values.analysis.maxP95Seconds }}
       provider:
         prometheus:
-          address: {{ .Values.analysis.prometheusAddress }}
+          address: http://prom-query.{{ $.Values.network.monitoringNamespace }}:9090
           query: |
             histogram_quantile(0.95, sum by (le) (rate(http_server_requests_seconds_bucket{ {{- $users }}}[2m])))
 {{- end }}

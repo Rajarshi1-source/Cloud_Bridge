@@ -103,11 +103,23 @@ Infracost estimates the list-price delta of a plan; CloudBridge adds one line to
 
 Allocation comes from the central Prometheus, not a call into a cell: `collector.pullers.allocation_shares` reads OpenCost's `container_cpu_allocation` and `container_memory_allocation_bytes`, which the agent forwards.
 
-**OpenCost exits fatally without a Prometheus to query** ("Failed to create Prometheus data source"), then CrashLoopBackOff, exporting nothing. A real cell can't send Access headers from its chart, and a query-capable Prometheus doesn't fit 2 GiB, so only `cb-*-local` has run it. It's off there too by default: at 75 to 105 MiB, it left no room for a canary's extra JVM, and the kernel killed JVMs at the cell's 3 GiB. Turn it on in the cell values and run `twin.sh sync` to measure. Real cells report "not measured" until a query path exists.
+**OpenCost exits fatally without a Prometheus to query** ("Failed to create Prometheus data source"), then CrashLoopBackOff, exporting nothing. Since Week 8 it asks `prom-query`, a small proxy in the cell that adds the Access token and passes only `/api/v1/query`, which is all it needs. It's off by default everywhere: at 75 to 105 MiB, it left no room for a canary's extra JVM, and the kernel killed JVMs at the cell's 3 GiB. Turn it on in the cell values and run `twin.sh sync` to measure. Cells with it off report "not measured".
 
 Its Application carries Argo CD's resources finalizer, because it's the one optional add-on. Without it, switching it off deletes the Application and leaves its pod running, owned by nobody.
 
 The volumes selector excludes `/admin`, so cost per request means users' requests.
+
+## As built (Week 8, recommender)
+
+`control-plane/steering` (model, `weekly.py`), `evals/steering` (6 scenarios x 100 seeds) and `steer.yml`. Where it differs from the text above, this wins:
+- **3 standard errors, not 2.** On two clouds that cost the same, 2 moved traffic in 22% of 200 nine-week replays. 3 moved it in 2%, and no scenario lost its saving.
+- **The newest day is left out of the fit.** It's still being billed, so it reads as cheap.
+- **A drained cell is never refilled for cost**, and an edge that isn't at the reviewed weights is a refusal: an evacuation is in flight.
+- **Two currencies need a rate.** AWS bills in USD and GCP may bill in INR. `collector fx` records a rate with its source, and a missing one, or one over 7 days older than the bill, is a refusal.
+- **`last_direction` comes from merged recommendations only**, so a proposal nobody merged doesn't count as a move. `no_change` is recorded too.
+- **The saving is on variable cost**, and the backtest is synthetic. Never quote it as money.
+
+Check it with `twin.sh steer`: known costs planted in sample bills, in a scratch database.
 
 ## Interview soundbites
 

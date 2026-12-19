@@ -1,0 +1,19 @@
+---
+# The non-prod alert path: starts .github/workflows/drill.yml, which runs playbooks/drill.yml outside both clouds and
+# keeps the drill's own gates. It doesn't ask for approval, because it's a rehearsal.
+- name: Request a drill
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - vars/traffic.yml
+  vars:
+    from_cell: aws
+    to_cell: "{{ 'gcp' if from_cell == 'aws' else 'aws' }}"
+  tasks:
+    - name: Start the drill workflow
+      ansible.builtin.include_tasks: tasks/dispatch_workflow.yml
+      vars:
+        dispatch_workflow: drill.yml
+        dispatch_inputs:
+          from_cell: "{{ from_cell }}"

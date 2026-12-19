@@ -266,6 +266,25 @@ services:
         ipv4_address: ${CB_TWIN_NET:-172.29.80}.10  # Argo CD's notifications reach it by IP, in GitHub's place
         aliases: [eda]
 
+  # Event-Driven Ansible as the control plane's VM runs it, started only by `twin.sh eda` (a JVM is a lot of this machine).
+  twin-eda:
+    profiles: [eda]
+    build: ../../../control-plane/eda
+    env_file: ${TWIN_DIR}/control-plane/api.env
+    environment:
+      CB_CP_API: http://control-plane-api:8010
+      CB_GITHUB_API: http://eda:5000          # the sink above, in GitHub's place
+      CB_GITHUB_REPO: twin/cloudbridge
+      CB_GITHUB_TOKEN: twin-token
+      ANSIBLE_CONFIG: /work/ansible/ansible.cfg
+    volumes:
+      - ../../../ansible:/work/ansible:ro
+      - ../../../infra/live/global/30-traffic:/work/infra/live/global/30-traffic:ro
+    mem_limit: 512m
+    networks:
+      twin:
+        aliases: [eda-rulebook]
+
   # Argo CD in both cells follows a snapshot of this working tree (branch "twin"), so changes are
   # tested before they're pushed, and a private GitHub repo needs no token here. Smart HTTP, because
   # Argo CD's go-git client doesn't speak the dumb protocol. Pods reach it by IP: k3s CoreDNS

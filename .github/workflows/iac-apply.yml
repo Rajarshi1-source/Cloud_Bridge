@@ -42,6 +42,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      pull-requests: read
     uses: ./.github/workflows/_terraform-stack.yml
     with:
       stack: ${{ matrix.path }}
@@ -59,6 +60,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
+      pull-requests: read
     uses: ./.github/workflows/_terraform-stack.yml
     with:
       stack: infra/live/global/30-traffic
@@ -74,19 +76,27 @@ jobs:
     if: always() && needs.traffic.result == 'success' && vars.CB_CP_URL != ''   # always(): a skipped foundation would skip this too
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read          # whose change this was: the PR's label says
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Record the weights just applied
         env:
+          GH_TOKEN: ${{ github.token }}
           CB_CP_URL: ${{ vars.CB_CP_URL }}
           CB_CP_TOKEN: ${{ secrets.CB_CP_TOKEN }}
           CB_CP_ACCESS_ID: ${{ secrets.CB_CP_ACCESS_ID }}
           CB_CP_ACCESS_SECRET: ${{ secrets.CB_CP_ACCESS_SECRET }}
           COMMIT_URL: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
         run: |
-          jq -c --arg url "$COMMIT_URL" '{weights, source: "manual", pr_url: $url}' infra/live/global/30-traffic/terraform.tfvars.json \
+          # The recommender reads its own last move from this source, so calling its change "manual" would blind it.
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[0] // {} | {url: .html_url, labels: [.labels[]?.name]}')
+          source=$(jq -r 'if .labels | index("traffic:recommender") then "recommender" else "manual" end' <<<"$pr")
+          url=$(jq -r --arg commit "$COMMIT_URL" '.url // $commit' <<<"$pr")
+          jq -c --arg url "$url" --arg source "$source" '{weights, source: $source, pr_url: $url}' infra/live/global/30-traffic/terraform.tfvars.json \
             | curl -fsS -m 30 --retry 3 -H "Content-Type: application/json" -H "Authorization: Bearer $CB_CP_TOKEN" \
                 -H "CF-Access-Client-Id: $CB_CP_ACCESS_ID" -H "CF-Access-Client-Secret: $CB_CP_ACCESS_SECRET" \
                 --data-binary @- "$CB_CP_URL/traffic-changes"

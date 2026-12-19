@@ -1,0 +1,55 @@
+---
+# What a fast burn starts. Alertmanager posts here as well as to Slack (observability/alertmanager/alertmanager.yml).
+# Both rules only start a GitHub workflow, so this process holds one token that can start workflows and nothing that
+# can move traffic:
+#   outside prod, a drill: full evacuation and failback, by machine, because it's a rehearsal
+#   in prod, a proposal: evacuate.yml waits in traffic-prod until a person approves it
+# A cell that's hard down is Cloudflare's monitor's business. This is for the slow failure a health check misses.
+- name: A cell is burning its error budget
+  hosts: localhost
+  sources:
+    - name: alertmanager
+      ansible.eda.alertmanager:
+        host: 0.0.0.0
+        port: 5000
+        data_alerts_path: alerts
+        data_host_path: ""
+  rules:
+    - name: Outside prod, drill
+      condition:
+        all:
+          - event.alert.labels.alertname == "CellSLOBurnFast"
+            and event.alert.status == "firing"
+            and event.alert.labels.cb_env is defined
+            and event.alert.labels.cb_env != "prod"
+            and event.alert.labels.cb_cloud in ["aws", "gcp"]
+      # By environment, not by cell: a drill loads the other cell, and if that one then burned too, a second drill
+      # would send the traffic straight back.
+      throttle:
+        once_within: 60 minutes
+        group_by_attributes: [event.alert.labels.cb_env]
+      action:
+        run_playbook:
+          name: playbooks/request_drill.yml
+          copy_files: true
+          extra_vars:
+            from_cell: "{{ event.alert.labels.cb_cloud }}"
+
+    - name: In prod, propose
+      condition:
+        all:
+          - event.alert.labels.alertname == "CellSLOBurnFast"
+            and event.alert.status == "firing"
+            and event.alert.labels.cb_env == "prod"
+            and event.alert.labels.cb_cloud in ["aws", "gcp"]
+      throttle:
+        once_within: 30 minutes
+        group_by_attributes: [event.alert.labels.cb_cloud]
+      action:
+        run_playbook:
+          name: playbooks/propose_evacuation.yml
+          copy_files: true
+          extra_vars:
+            from_cell: "{{ event.alert.labels.cb_cloud }}"
+            to_cell: "{{ 'gcp' if event.alert.labels.cb_cloud == 'aws' else 'aws' }}"
+            cb_env: prod

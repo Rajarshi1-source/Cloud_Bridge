@@ -107,7 +107,11 @@ print(len(rules), "rules," , "unhealthy:", bad or "none")')
   [ "$(prom_value 'min(probe_success{job="blackbox-edge"})')" = 1 ] && obs_ok "blackbox probe through the edge succeeds, X-CB-Cell checked" || obs_bad "blackbox probe fails"
   curl -sS -m 10 "$PROM_URL/api/v1/rules?type=alert" | grep -q '"name":"ExitPlanEvidenceStale"[^}]*' && obs_ok "alert rules loaded" || obs_bad "alert rules missing"
   prom_query 'up{job="control-plane"} == 1' | grep -q control-plane && obs_ok "Prometheus scrapes the control-plane API" || obs_bad "Prometheus isn't scraping the control-plane API"
-  prom_query 'ALERTS{alertname="ExitPlanEvidenceStale"}' | grep -q alertstate && obs_ok "ExitPlanEvidenceStale is active: no drill has ever run" || obs_bad "ExitPlanEvidenceStale isn't active, but no drill has run"
+  # Pending counts as active. The rule's own test covers the 14 days; here it must agree with what this twin has done.
+  local stale=quiet drilled="no drill in the last 14 days" want=active
+  prom_query 'ALERTS{alertname="ExitPlanEvidenceStale"}' | grep -q alertstate && stale=active
+  [ -z "$(prom_query 'time() - cb_last_drill_success_timestamp < 14 * 86400')" ] || { want=quiet; drilled="a drill in the last 14 days"; }
+  [ "$stale" = "$want" ] && obs_ok "ExitPlanEvidenceStale is $stale: $drilled" || obs_bad "ExitPlanEvidenceStale is $stale with $drilled"
 }
 
 check_grafana() {

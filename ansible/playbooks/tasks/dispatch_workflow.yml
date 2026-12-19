@@ -1,0 +1,21 @@
+---
+# Starts a GitHub workflow: dispatch_workflow, dispatch_inputs. The token needs "actions: write" on this repository only.
+- name: Say so when there's no way to start it
+  ansible.builtin.assert:
+    that: gh_token != ''
+    fail_msg: "CB_GITHUB_TOKEN is not set, so {{ dispatch_workflow }} can't be started. Nothing has happened."
+
+- name: Start the workflow
+  ansible.builtin.uri:
+    url: "{{ gh_api }}/repos/{{ gh_repo }}/actions/workflows/{{ dispatch_workflow }}/dispatches"
+    method: POST
+    headers:
+      Authorization: "Bearer {{ gh_token }}"
+      Accept: application/vnd.github+json
+      X-GitHub-Api-Version: "2022-11-28"
+    body_format: json
+    body:
+      ref: main
+      inputs: "{{ dispatch_inputs }}"
+    status_code: [200, 204]
+  changed_when: true

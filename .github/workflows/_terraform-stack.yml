@@ -37,6 +37,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # OIDC to the read-only plan identities; no stored cloud keys
+      pull-requests: read # at apply: did the merged pull request carry allow-destructive?
     concurrency:
       group: tf-plan-${{ inputs.stack }}-${{ github.ref }}
       cancel-in-progress: ${{ inputs.mode == 'plan' }}
@@ -107,9 +108,14 @@ jobs:
           STACK: ${{ inputs.stack }}
           CLOUD: ${{ inputs.cloud }}
           INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
+          # Optional: a plain-language summary beside the rules. All three or nothing, and it never decides.
+          CB_LLM_BASE_URL: ${{ vars.CB_LLM_BASE_URL }}
+          CB_LLM_MODEL: ${{ vars.CB_LLM_MODEL }}
+          CB_LLM_API_KEY: ${{ secrets.CB_LLM_API_KEY }}
         run: |
           out="$RUNNER_TEMP/report"; mkdir -p "$out"
           python3 tools/ci/plan_report.py "$STACK/plan.json" --stack "$STACK" --cloud "$CLOUD" > "$out/report.json"
+          python3 control-plane/plan-risk/cli.py "$STACK/plan.json" --stack "$STACK" > "$out/risk.json"
           docker run --rm -v "$PWD":/w:ro -w /w openpolicyagent/conftest:v0.71.1 \
             test "$STACK/plan.json" -p infra/policy --output json > "$out/conftest.json" || true
           if [ -n "$INFRACOST_API_KEY" ]; then
@@ -142,6 +148,20 @@ jobs:
             jq -r '.[].failures // [] | .[].msg' "$RUNNER_TEMP/report/conftest.json"
             echo "::error::Policy failed: this plan will not be offered for apply"; exit 1
           fi
+
+      # This plan is newer than the one reviewed, so it's judged again. The label has to be on the pull request that was merged.
+      - name: Refuse to carry a destructive plan nobody allowed
+        if: steps.cfg.outputs.ready == 'true' && inputs.mode == 'apply'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          risk="$RUNNER_TEMP/report/risk.json"
+          [ "$(jq -r .verdict "$risk")" = block ] || exit 0
+          jq -r '.findings[] | select(.verdict == "block") | "\(.address): \(.why)"' "$risk"
+          allowed=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.merged_at != null) | .labels[].name] | index("allow-destructive") != null')
+          [ "$allowed" = true ] || { echo "::error::Plan risk: block, and the merged pull request has no allow-destructive label"; exit 1; }
+          echo "::warning::Destructive, and allowed by the merged pull request's label"
 
       # A plan file can hold sensitive values, so it leaves this job encrypted and is kept for a day.
       - name: Encrypt the saved plan for the apply job

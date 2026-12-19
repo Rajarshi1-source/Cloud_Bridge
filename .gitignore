@@ -33,3 +33,6 @@ Thumbs.db
 
 # Helm: file:// dependencies are built by Argo CD and tools/dev/iac-check.sh, never committed
 gitops/charts/*/charts/
+
+# Written by evals/steering/backtest.py
+steering-backtest.json

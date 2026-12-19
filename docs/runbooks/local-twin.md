@@ -70,6 +70,9 @@ bash tools/dev/twin.sh outage aws
 | `drill aws\|gcp` | Week 7: the real `drill.yml` from a container outside the cells, through Access, with traffic. Shift, 10-minute hold, failback, and a report in `docs/drills/`. About 35 minutes. `CB_DRILL_HOLD_MINUTES` and `CB_DRILL_STEP_WAIT` shorten a rehearsal. |
 | `drill-checks [NAME…]` | Every way a drill stops: `refusals`, `gate_aborts` (compensates), `break_glass`, `prewarm`, `blind_gate`. About 30 minutes for all. |
 | `canary` | A good release is promoted, a broken one is stopped, and the ring gate passes, holds and refuses on real numbers. About 30 minutes. |
+| `steer` | Week 8: the recommender on 28 made-up days in a scratch database, billed in two currencies. It must find the costs planted there, change only the weights, record what it did, and refuse when data is missing, old or unconvertible. About 2 minutes. |
+| `eda` | Week 8: made-up alerts to the real rulebook. Which ones start a drill, that it starts once, and that prod only proposes. About 3 minutes. |
+| `eda burn aws\|gcp` | Week 8: `burn`, then the drill its alert asked for, with nobody starting it. About 15 minutes. |
 | `notify` | A sync on each cell reaches the GitHub stand-in as `repository_dispatch`, once per revision. |
 | `screenshots` | Writes the README's images to `docs/images/` from what the twin has recorded. |
 | `status` | Argo CD apps, pods and origin health per cell. |
@@ -191,7 +194,24 @@ Week 7 (3 Nov to 19 Dec 2026), service images from the working tree:
 | `notify` | 8 deliveries, one per Application and revision, from both cells with their ring. The controller uses 27 to 43 MiB |
 | OpenCost, switched on | Allocation shares for both cells: about 0.107 of a cell's CPU and 0.131 to 0.148 of its memory per service |
 
+Week 8 (20 Dec 2026):
+
+| Run | Result |
+|---|---|
+| `steer` | Planted 0.30 and 0.20 per 1,000 requests, found 0.2955 and 0.2031. Proposed 70 to 50, the most one week allows. Six kinds of bad data were each refused, with the reason |
+| `eda` | One drill from a fast burn, none from the repeat or from the other cell. Resolved, slow, unlabelled and unknown-cloud alerts started nothing. The container's only credentials are a GitHub token and the API's |
+| `eda burn aws` | order-service stopped for real. The alert fired, the rulebook asked for `drill.yml`, and the drill completed: 198 s out, 132 s back, with the short 60 s steps. None of the client's requests failed during the shift, and 50 did 100 s before it, for the reason below ([report](../drills/2026-12-19-1855-aws-to-gcp-twin.md)) |
+| `drill aws`, default settings | Completed: 476 s out, held 10 minutes, 314 s back. The client sent 7,527 requests: 0 failed, p95 63 ms, slowest 2,521 ms ([report](../drills/2026-12-19-2029-aws-to-gcp-twin.md)) |
+| `outage` | aws: all traffic on GCP after 13 s. gcp: all on AWS after 18 s |
+| `canary`, through the cell's own query proxy | The good release was promoted in 10.8 minutes, and the broken one was stopped about 2 minutes into its first pause. 8 of 7,797 requests failed, all orders, all 503. The proxy uses 25 MiB |
+| OpenCost, switched on | Running on both cells through the same proxy, using only `/api/v1/query`, with each container's allocation in the central Prometheus. Off again afterwards |
+
 ## What the twin found (and what to expect)
+
+- **One missed probe took the whole edge down for 10 s (Week 8).** AWS was still restarting after the burn, the cold GCP cell missed one health check, and the edge answered 503 by itself. Cloudflare's fallback pool takes traffic whatever its health says. The twin's had a health check, and now doesn't: with both cells failing their monitor, 6 of 6 reads are served.
+- **`screenshots` saved an empty Grafana and called it done (Week 8).** It now waits for the panels' queries and fails if nothing is drawn.
+- **A second drill on the same day replaced the first one's report (Week 8).** Both file names now carry the time, and each real drill's pull request has its own branch.
+- **A new twin would have failed on migration V10 (Week 8).** Sorted by name, V10 runs before V1. `up` and `cost` now sort by version, as the real deployment already did.
 
 - **Four full drills rolled back before one completed (Week 7).** Each compensated correctly, and none was the saga's fault. The machine froze for 90 s or more: Windows had under 1.4 GiB free, and its log shows the PC entering standby. Keep it awake, and close what you can, before a drill.
 - **A twin idle for a week refuses to drill (Week 7).** The capacity check needs a peak from the last 7 days and finds none. `drill` now waits for its own traffic to make one.

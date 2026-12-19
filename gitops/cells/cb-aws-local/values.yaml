@@ -23,12 +23,10 @@ observability:
     caFile: /etc/metrics-writer/ca.crt
 analysis:
   enabled: true
-  prometheusAddress: http://172.29.80.9:9090   # twin-prometheus in tools/dev/twin/compose.yaml
 # Tested on the twin, and off by default: with it, a cell has no room for a canary's extra JVM, and the JVMs were
 # OOM-killed at the 3 GiB limit. To read allocation shares, turn it on here and run `twin.sh sync`.
 opencost:
   enabled: false
-  prometheusUrl: http://172.29.80.9:9090       # the same
 # Same 2 GiB budget sizing as the cloud cell, so the twin catches a cell that no longer fits.
 # One JVM per service: starting pegs its CPU, so the HPA would add a second replica of everything
 # at every restart, and they don't fit (the twin's cell ran out of memory and looped).
