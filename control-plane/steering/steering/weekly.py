@@ -26,9 +26,9 @@ def decide(inputs: dict, reviewed: dict[str, int], now: datetime | None = None) 
     applied = inputs.get("applied_weights")
     if applied != reviewed:
         raise Refused(f"the weights in force ({applied}) aren't the reviewed ones ({reviewed}): an evacuation or a change is in flight")
-    if not inputs.get("billing_as_of"):
+    if not inputs.get("data_as_of"):
         raise Refused("no billing data from both clouds")
-    as_of = date.fromisoformat(inputs["billing_as_of"])
+    as_of = date.fromisoformat(inputs["data_as_of"])
     # A day's bill is complete at that day's end.
     age = now - datetime(as_of.year, as_of.month, as_of.day, tzinfo=timezone.utc) - timedelta(days=1)
     if age > MAX_AGE:
